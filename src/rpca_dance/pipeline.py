@@ -43,8 +43,6 @@ PART_C_CURVES = [
 ]
 
 
-# ---------------------------------------------------------------- videos and Robust PCA runs
-
 def run_name(url: str, start_seconds: float, duration_seconds: float) -> str:
     """Name of the saved runs of one video window, for example gSm-eTRl9JE_24s_50s"""
     return f"{video_id(url)}_{start_seconds:g}s_{duration_seconds:g}s"
@@ -108,7 +106,7 @@ def learner_masks(settings: ModuleType) -> np.ndarray:
     return keep_region(masks, learner["region_of_interest"])
 
 
-# ---------------------------------------------------------------- part B: lambda rules, F1, lighting test
+# lambda rules, F1, lighting test
 
 def lit_run_masks(lit_matrix: np.ndarray, change_name: str, main_result: dict, settings: ModuleType) -> dict:
     """Masks of the three methods on the reference matrix with a light change: {method name: masks}
@@ -174,7 +172,7 @@ def compute_part_b(settings: ModuleType) -> dict:
     }
 
 
-# ---------------------------------------------------------------- part C: music offset, pixel score, rhythm score
+# music offset, pixel score, rhythm score
 
 def window_envelope(url: str, start_seconds: float, duration_seconds: float, settings: ModuleType) -> np.ndarray:
     """How loud the sound of one video window is over time (the sound is downloaded if it is not on disk yet)"""
@@ -274,7 +272,7 @@ def compute_part_c(settings: ModuleType) -> dict:
     }
 
 
-# ---------------------------------------------------------------- the three GIFs
+# GIFs
 
 def decomposition_video(settings: ModuleType) -> np.ndarray:
     """A few seconds of the reference video, its background L and its dancers |S|, side by side"""
@@ -320,7 +318,7 @@ def learner_video(settings: ModuleType) -> np.ndarray:
 GIF_BUILDERS = {"decomposition.gif": decomposition_video, "lighting.gif": lighting_video, "learner.gif": learner_video}
 
 
-# ---------------------------------------------------------------- notebook_data/ and the notebook's loaders
+# notebook_data/ and the notebook's loaders
 
 def to_plain_python(value):
     """Turn a numpy array or number into a list or a Python number, so json can write it"""

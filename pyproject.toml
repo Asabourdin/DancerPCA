@@ -1,5 +1,5 @@
 # This file only makes the code in src/rpca_dance importable
-# from main.py and the notebook (pip install -e .).
+# from main.py and the notebook (pip install -e .)
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

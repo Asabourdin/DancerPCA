@@ -6,10 +6,8 @@ from main.py and from the notebook, on any computer.
 
 from pathlib import Path
 
-# ---------------------------------------------------------------- The two videos
-# Change these blocks to run the whole project on other videos (python main.py). Each video needs a fixed camera
-# during its window. The hand-made masks of ground_truth/ (used for the F1 scores and the lighting test) only exist
-# for the default reference video.
+# The two videos
+# Change these blocks to run the whole project on other videos (python main.py). Each video needs a fixed camera during its window. The hand-made masks of ground_truth/ (used for the F1 scores and the lighting test) only exist for the default reference video
 
 # Reference: CORTIS "GO" dance practice, window with a fixed camera from 0:24 to 1:14
 REFERENCE_VIDEO_URL = "https://www.youtube.com/watch?v=gSm-eTRl9JE"
@@ -30,7 +28,7 @@ LEARNER_VIDEO = {
 }
 
 
-# ---------------------------------------------------------------- Paths
+# Paths
 PROJECT_ROOT = Path(__file__).resolve().parent
 RAW_VIDEO_DIR = PROJECT_ROOT / "data" / "raw"  # downloaded videos and sounds
 FRAMES_DIR = PROJECT_ROOT / "data" / "frames"  # one folder of frames per video
@@ -40,14 +38,14 @@ DECOMPOSITIONS_DIR = RESULTS_DIR / "decompositions"  # saved Robust PCA runs
 NOTEBOOK_DATA_DIR = PROJECT_ROOT / "notebook_data"  # small results the notebook reads (tracked by git), written by main.py
 
 
-# ---------------------------------------------------------------- Frames
+# Frames
 # Sampling and frame size: 50 s at 8 fps gives 400 frames
 FRAMES_PER_SECOND = 8
 FRAME_WIDTH = 160
 FRAME_HEIGHT = 90
 
 
-# ---------------------------------------------------------------- Robust PCA
+# Robust PCA
 # Proximal gradient descent (toy example): stop when the objective drops by less than this (relative)
 RPCA_TOLERANCE = 1e-7
 RPCA_MAX_ITERATIONS = 2000
@@ -63,12 +61,11 @@ LAMBDA_RULES = ["noise", "candes"]
 # Rule used for the masks, the baselines comparison and part 2 (confirmed by the F1 scores)
 MAIN_LAMBDA_RULE = "candes"
 
-# FISTA (accelerated proximal gradient): its objective can go up for a step,
-# so it stops when ||L_new - L_old||_F / ||L_new||_F < this value
+# FISTA (accelerated proximal gradient): its objective can go up for a step so it stops when ||L_new - L_old||_F / ||L_new||_F < this value
 FISTA_TOLERANCE = 1e-5
 
 
-# ---------------------------------------------------------------- Simulations and the CVXPY check
+# Simulations and the CVXPY check
 # Phase transition diagram, noiseless, n x n matrices
 RANDOM_SEED = 0
 SIMULATION_SIZE = 100
@@ -89,7 +86,7 @@ SDP_CHECK_TOLERANCE = 1e-9
 SDP_CHECK_MAX_ITERATIONS = 20000
 
 
-# ---------------------------------------------------------------- Masks, baselines and the lighting test
+# Masks, baselines and the lighting test
 # A pixel belongs to a dancer when |S| is above this value (pixels are in [0, 1])
 MASK_THRESHOLD = 0.1
 CLASSIC_PCA_RANK = 1
@@ -105,7 +102,7 @@ LIGHTING_STEP_FRAMES = [100, 200]
 LIGHTING_STEP_GAIN = 0.8
 
 
-# ---------------------------------------------------------------- Part 2: pixel score and rhythm score
+# Pixel score and rhythm score
 # Common size (width, height) of the silhouettes
 SILHOUETTE_WIDTH = 64
 SILHOUETTE_HEIGHT = 64
@@ -142,7 +139,7 @@ AUDIO_MAX_LAG_VALUES = 200
 AUDIO_MIN_OVERLAP_VALUES = 1000
 
 
-# ---------------------------------------------------------------- The GIFs of the notebook
+# The GIFs of the notebook
 # 48 frames = 6 s at 8 fps
 GIF_FRAMES = 48
 # Decomposition (video | L | |S|) and learner silhouettes: from 0:26 in the reference, the start of the first unison passage

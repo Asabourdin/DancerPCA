@@ -1,4 +1,4 @@
-"""Part 2: silhouettes, the pixel score, the motion rhythm score with its chance levels, and the loudness of the music
+"""silhouettes, the pixel score, the motion rhythm score with its chance levels, and the loudness of the music
 
 Silhouettes: crop the masks to the box where the dancers are and resize them to a common size
 Pixel score: the IoU of the two silhouettes, frame by frame

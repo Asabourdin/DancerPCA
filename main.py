@@ -1,7 +1,6 @@
 """Run the whole project with one command: python main.py
 
-It starts from the two videos at the top of config.py, computes everything the notebook shows and writes it to
-notebook_data/. Each Robust PCA run is saved in results/decompositions/ and loaded the next time.
+It starts from the two videos at the top of config.py, computes everything the notebook shows and writes it to notebook_data/. Each Robust PCA run is saved in results/decompositions/ and loaded the next time.
 On a fresh machine (downloads and every run to do) it takes about 30 minutes; with the saved runs, under a minute
 """
 
