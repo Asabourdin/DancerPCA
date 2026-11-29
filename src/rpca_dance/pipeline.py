@@ -434,7 +434,7 @@ def known_offset_scores(reference_masks: np.ndarray, learner_masks: np.ndarray, 
     """Rhythm score at a known offset (no search), on the whole clip and on the unison passages, with chance levels
 
     Output: {"rhythm": result of known_offset_rhythm, "unison": result of passage_rhythm,
-    "reference_curve", "reference_box", "learner_box"}
+    "reference_curve", "reference_box", "learner_box", "reference_silhouettes", "learner_silhouettes"}
     """
     reference_silhouettes, learner_silhouettes, reference_box, learner_box = comparison_silhouettes(
         reference_masks, learner_masks, offset, 0, settings.SILHOUETTE_OUTLIER_SHARE,
@@ -447,7 +447,8 @@ def known_offset_scores(reference_masks: np.ndarray, learner_masks: np.ndarray, 
     unison = passage_rhythm(reference_curve, learner_curve, offset, settings.UNISON_PASSAGES_SECONDS, settings.START_SECONDS,
                             settings.FRAMES_PER_SECOND, settings.RHYTHM_MIN_CIRCULAR_SHIFT_FRAMES, settings.CHANCE_PERCENTILE)
     return {"rhythm": rhythm, "unison": unison, "reference_curve": reference_curve,
-            "reference_box": reference_box, "learner_box": learner_box}
+            "reference_box": reference_box, "learner_box": learner_box,
+            "reference_silhouettes": reference_silhouettes, "learner_silhouettes": learner_silhouettes}
 
 
 def run_known_offset_version(reference: dict, learner: dict, offset: int, name: str, settings: ModuleType) -> None:

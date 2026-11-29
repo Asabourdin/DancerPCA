@@ -17,6 +17,18 @@ DECOMPOSITIONS_DIR = RESULTS_DIR / "decompositions"
 # Small results the notebook reads (tracked by git): written by main.py at the end of each run on the reference video
 NOTEBOOK_DATA_DIR = PROJECT_ROOT / "notebook_data"
 
+# Short GIFs of the notebook (saved in notebook_data/): 48 frames = 6 s at 8 fps
+GIF_FRAMES = 48
+# Decomposition (video | L | |S|) and learner silhouettes: from 0:26 in the reference, the start of the first unison passage
+DECOMPOSITION_GIF_START_FRAME = 16
+LEARNER_GIF_START_FRAME = 16
+# Lighting test: 3 s before and 3 s after the drop at frame 100
+LIGHTING_GIF_START_FRAME = 76
+# |S| is multiplied by this value so the dancers are easier to see
+GIF_DANCER_GAIN = 3.0
+# The 64 x 64 silhouettes are shown 2 times larger
+SILHOUETTE_GIF_UPSCALE = 2
+
 
 # CORTIS GO dance practice video
 REFERENCE_VIDEO_URL = "https://www.youtube.com/watch?v=gSm-eTRl9JE"

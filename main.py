@@ -5,7 +5,7 @@ python main.py --learner outdoor     the same, then the similarity scores of a l
 python main.py --learner <url or path> --learner-start 20 --learner-duration 50 --learner-region 28 74 46 146
 Long experiments only run with their option: --simulations, --lambda-comparison, --resolution-comparison, --lighting-test
 At the end, on the reference video, main.py writes notebook_data/: the small results the notebook reads.
-This needs every run the notebook shows (loaded from results/ if saved): about 30 to 45 minutes on a fresh machine
+This needs every run the notebook shows (loaded from results/ if saved): about 30 minutes on a fresh machine
 All parameters are in config.py. Every other output goes to results/
 """
 

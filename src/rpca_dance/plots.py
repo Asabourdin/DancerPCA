@@ -113,6 +113,27 @@ def save_montage_image(montage_frames: np.ndarray, frame_indices: list[int], out
     save_frame_image(stacked_rows, output_path, upscale_factor=2)
 
 
+def side_by_side(videos: list[np.ndarray]) -> np.ndarray:
+    """Put videos of the same length and height next to each other, with a thin white line between them
+
+    Each video has shape (T, height, width) with values in [0, 1] (masks are turned into 0 and 1)
+    Output: one video of shape (T, height, total width)
+    """
+    number_of_frames, height, _ = videos[0].shape
+    separator = np.ones((number_of_frames, height, 2))
+    panels = []
+    for video in videos:
+        panels.append(np.clip(video.astype(float), 0, 1))
+        panels.append(separator)
+    return np.concatenate(panels[:-1], axis=2)
+
+
+def upscale_video(video: np.ndarray, factor: int) -> np.ndarray:
+    """Make every frame `factor` times larger by repeating each pixel (no smoothing)"""
+    taller = np.repeat(video, factor, axis=1)
+    return np.repeat(taller, factor, axis=2)
+
+
 def save_montage_gif(montage_frames: np.ndarray, frames_per_second: int, output_path: Path) -> None:
     """Save the montage frames as an animated GIF, at the speed of the sampled video"""
     output_path.parent.mkdir(parents=True, exist_ok=True)

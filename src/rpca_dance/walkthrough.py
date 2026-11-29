@@ -13,11 +13,16 @@ from types import ModuleType
 import numpy as np
 
 from rpca_dance.evaluation import evaluate_methods, load_ground_truth, mean_f1
+from rpca_dance.experiments import lighting_gains, lighting_run_path, lighting_test_masks
+from rpca_dance.lighting import apply_brightness
 from rpca_dance.pipeline import (
     SHOWN_FRAMES, audio_offset_check, known_offset_scores, largest_drift, learner_masks, learner_settings,
     lighting_masks_by_condition, reference_frames, sample_frame_image, search_scores, simulation_grid, video_run,
 )
+from rpca_dance.plots import save_montage_gif, side_by_side, upscale_video
+from rpca_dance.similarity import overlapping_frames
 from rpca_dance.simulation import load_results, save_results
+from rpca_dance.video import frames_to_matrix, matrix_to_frames
 
 # What part C keeps of the rhythm score at the music offset
 RHYTHM_KEYS = [
@@ -176,6 +181,66 @@ def part_c_data(settings: ModuleType, recompute: bool) -> dict:
     return read_part_c(settings.NOTEBOOK_DATA_DIR)
 
 
+def decomposition_video(settings: ModuleType) -> np.ndarray:
+    """A few seconds of the reference video, its background L and its dancers |S|, side by side"""
+    height, width = settings.FRAME_HEIGHT, settings.FRAME_WIDTH
+    frames = reference_frames(settings.REFERENCE_VIDEO_URL, settings)
+    result, _ = video_run(frames, settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE, settings)
+    shown = slice(settings.DECOMPOSITION_GIF_START_FRAME, settings.DECOMPOSITION_GIF_START_FRAME + settings.GIF_FRAMES)
+    background = matrix_to_frames(result["low_rank"], height, width)[shown]
+    dancers = np.abs(matrix_to_frames(result["sparse"], height, width)[shown]) * settings.GIF_DANCER_GAIN
+    return side_by_side([frames[shown], background, dancers])
+
+
+def lighting_video(settings: ModuleType) -> np.ndarray:
+    """Around the sudden drop of light at frame 100: the darkened video, the median's masks and Robust PCA's masks"""
+    height, width = settings.FRAME_HEIGHT, settings.FRAME_WIDTH
+    frames = reference_frames(settings.REFERENCE_VIDEO_URL, settings)
+    main_result, _ = video_run(frames, settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE, settings)
+    matrix = frames_to_matrix(frames)
+    change_name = f"step at {settings.LIGHTING_STEP_FRAMES[0]}"
+    gains = lighting_gains(matrix.shape[1], settings.LIGHTING_RAMP_AMPLITUDE, settings.LIGHTING_STEP_FRAMES,
+                           settings.LIGHTING_STEP_GAIN)[change_name]
+    lit_matrix = apply_brightness(matrix, gains)
+    masks, _, _ = lighting_test_masks(
+        lit_matrix, main_result, lighting_run_path(settings.DECOMPOSITIONS_DIR, change_name), settings.FISTA_TOLERANCE,
+        settings.RPCA_MAX_ITERATIONS, height, width, settings.MASK_THRESHOLD, settings.CLASSIC_PCA_RANK,
+    )
+    shown = slice(settings.LIGHTING_GIF_START_FRAME, settings.LIGHTING_GIF_START_FRAME + settings.GIF_FRAMES)
+    lit_frames = matrix_to_frames(lit_matrix, height, width)
+    return side_by_side([lit_frames[shown], masks["temporal median"][shown], masks["Robust PCA"][shown]])
+
+
+def learner_video(settings: ModuleType) -> np.ndarray:
+    """A few seconds of the reference and outdoor learner silhouettes, paired at the offset from the music"""
+    frames = reference_frames(settings.REFERENCE_VIDEO_URL, settings)
+    _, reference_masks = video_run(frames, settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE, settings)
+    learner = learner_settings("outdoor", None, None, None, settings)
+    learner_parts = learner_masks(learner, settings)
+    offset = audio_offset_check(settings.REFERENCE_VIDEO_URL, learner, settings)["frames"]
+    scores = known_offset_scores(reference_masks, learner_parts["masks"], offset, settings)
+    reference_pairs, learner_pairs, reference_numbers = overlapping_frames(
+        scores["reference_silhouettes"], scores["learner_silhouettes"], offset,
+    )
+    first = settings.LEARNER_GIF_START_FRAME + 1  # frame numbers count from 1
+    shown = (reference_numbers >= first) & (reference_numbers < first + settings.GIF_FRAMES)
+    pairs = side_by_side([reference_pairs[shown], learner_pairs[shown]])
+    return upscale_video(pairs, settings.SILHOUETTE_GIF_UPSCALE)
+
+
+# The three GIFs of the notebook, and the function that builds each one
+GIF_BUILDERS = {"decomposition.gif": decomposition_video, "lighting.gif": lighting_video, "learner.gif": learner_video}
+
+
+def gif_path(name: str, settings: ModuleType, recompute: bool) -> Path:
+    """Path of one GIF of the notebook: rebuilt from the runs into results/notebook/, or the saved one in notebook_data/"""
+    if recompute:
+        output_path = settings.RESULTS_DIR / "notebook" / name
+        save_montage_gif(GIF_BUILDERS[name](settings), settings.FRAMES_PER_SECOND, output_path)
+        return output_path
+    return settings.NOTEBOOK_DATA_DIR / name
+
+
 def write_notebook_data(settings: ModuleType) -> None:
     """Compute everything the notebook shows (runs loaded from results/ if saved) and write it to notebook_data/"""
     data_dir = settings.NOTEBOOK_DATA_DIR
@@ -184,6 +249,8 @@ def write_notebook_data(settings: ModuleType) -> None:
     save_results(simulation_grid(settings), data_dir / "simulation_results.npz")
     save_part_b(compute_part_b(settings), data_dir)
     write_json(compute_part_c(settings), data_dir / "part_c.json")
+    for name, build_video in GIF_BUILDERS.items():
+        save_montage_gif(build_video(settings), settings.FRAMES_PER_SECOND, data_dir / name)
     print(f"Notebook data written to {data_dir}")
 
 
