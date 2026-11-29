@@ -1,7 +1,6 @@
 """F1 scores against hand-made masks, and run times"""
 
 import itertools
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -14,18 +13,6 @@ def frame_numbers_to_annotate(number_of_frames: int, count: int) -> list[int]:
     """Pick `count` evenly spaced frame numbers between 1 and number_of_frames (1 = first frame)"""
     evenly_spaced = np.linspace(1, number_of_frames, count)
     return [int(round(value)) for value in evenly_spaced]
-
-
-def export_frames_to_annotate(color_frames_dir: Path, output_dir: Path, frame_numbers: list[int]) -> None:
-    """Copy the chosen color frames to output_dir, so the student can draw the masks on them
-
-    The file names stay the same (frame_0001.png, ...), so each mask can be matched to its frame
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    for frame_number in frame_numbers:
-        file_name = f"frame_{frame_number:04d}.png"
-        shutil.copy(color_frames_dir / file_name, output_dir / file_name)
-    print(f"Exported {len(frame_numbers)} frames to annotate in {output_dir}")
 
 
 def load_ground_truth(ground_truth_dir: Path, frame_height: int, frame_width: int) -> dict:
@@ -74,6 +61,14 @@ def evaluate_methods(method_masks: dict, truth: dict) -> dict:
     return scores
 
 
+def mean_f1(scores: dict) -> dict:
+    """Mean F1 of each method, from the output of evaluate_methods: {method name: mean F1}"""
+    means = {}
+    for method_name, values in scores.items():
+        means[method_name] = float(values.mean())
+    return means
+
+
 def evaluate_if_possible(method_masks: dict, ground_truth_dir: Path, frame_height: int, frame_width: int) -> dict | None:
     """Run evaluate_methods if hand-made masks exist; otherwise print a clear message and return None"""
     truth = load_ground_truth(ground_truth_dir, frame_height, frame_width)
@@ -105,23 +100,6 @@ def describe_mask_file(mask_path: Path) -> dict:
         "transparent_pixels": transparent_pixels,
         "dancer_share": float(np.mean(gray_levels > 127)),
     }
-
-
-def check_ground_truth_files(ground_truth_dir: Path, expected_width: int, expected_height: int) -> list[dict]:
-    """Describe every hand-made mask and print one line per mask; warn if a size is wrong"""
-    reports = []
-    for mask_path in sorted(ground_truth_dir.glob("frame_*_mask.png")):
-        report = describe_mask_file(mask_path)
-        size_text = "ok"
-        if report["width"] != expected_width or report["height"] != expected_height:
-            size_text = "WRONG SIZE"
-        print(
-            f"{report['name']}: {report['width']} x {report['height']} ({size_text}), "
-            f"mode {report['mode']}, {report['gray_pixels']} gray pixels, "
-            f"{report['transparent_pixels']} transparent pixels, dancer share {report['dancer_share']:.4f}"
-        )
-        reports.append(report)
-    return reports
 
 
 def mask_iou(first_masks: np.ndarray, second_masks: np.ndarray) -> float:

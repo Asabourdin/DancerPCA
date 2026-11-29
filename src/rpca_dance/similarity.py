@@ -126,19 +126,6 @@ def similarity_score(
     }
 
 
-def score_with_and_without_flip(
-    reference: np.ndarray, learner: np.ndarray, start_offset: int, max_shift: int,
-    min_overlap: int, manual_offset: int | None,
-) -> tuple[dict, dict]:
-    """Score the learner as filmed and mirrored (left and right swapped)
-
-    Output: the result of similarity_score for the learner as filmed, then for the mirrored learner
-    """
-    as_filmed = similarity_score(reference, learner, start_offset, max_shift, min_overlap, manual_offset)
-    mirrored = similarity_score(reference, flip_left_right(learner), start_offset, max_shift, min_overlap, manual_offset)
-    return as_filmed, mirrored
-
-
 def moving_average(values: np.ndarray, window: int) -> np.ndarray:
     """Average of each value with its neighbours over `window` frames (same length as the input)
 

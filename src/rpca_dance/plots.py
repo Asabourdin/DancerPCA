@@ -5,11 +5,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from IPython.display import Image as IPythonImage
-from IPython.display import display
 from PIL import Image
-
-from rpca_dance.operators import soft_threshold
 
 
 def save_frame_image(frame: np.ndarray, output_path: Path, upscale_factor: int = 1) -> None:
@@ -21,22 +17,6 @@ def save_frame_image(frame: np.ndarray, output_path: Path, upscale_factor: int =
     new_size = (image.width * upscale_factor, image.height * upscale_factor) #upscale_factor makes the image bigger so it is easier to look at
     image = image.resize(new_size, Image.Resampling.NEAREST)
     image.save(output_path)
-
-
-def save_contact_sheet(
-    frames: np.ndarray, output_path: Path, number_of_rows: int = 4, number_of_columns: int = 5
-) -> None:
-    """Save a grid of evenly spaced frames as one PNG image
-
-    Input: frames of shape (T, height, width), values in [0, 1]
-    """
-    number_of_frames, frame_height, frame_width = frames.shape
-    number_of_tiles = number_of_rows * number_of_columns
-    chosen_indices = np.linspace(0, number_of_frames - 1, number_of_tiles).astype(int)
-    tiles = frames[chosen_indices].reshape(number_of_rows, number_of_columns, frame_height, frame_width)
-    # Put the tiles of each row side by side, then stack the rows: (rows * height, columns * width)
-    grid = tiles.transpose(0, 2, 1, 3).reshape(number_of_rows * frame_height, number_of_columns * frame_width)
-    save_frame_image(grid, output_path, upscale_factor=2)
 
 
 def plot_frame_differences(
@@ -145,12 +125,16 @@ def save_montage_gif(montage_frames: np.ndarray, frames_per_second: int, output_
 
 
 def plot_mask_grid(
-    mask_rows: list[np.ndarray], row_titles: list[str], frame_indices: list[int], output_path: Path
+    mask_rows: list[np.ndarray], row_titles: list[str], frame_indices: list[int], output_path: Path,
+    frame_numbers: list[int] | None = None,
 ) -> None:
     """Grid of masks: one row per method or setting, one column per chosen frame
 
     mask_rows: a list of boolean arrays of shape (T, height, width); sizes may differ between rows
+    frame_numbers: the frame numbers written above the columns; by default frame_indices + 1
     """
+    if frame_numbers is None:
+        frame_numbers = [index + 1 for index in frame_indices]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     number_of_rows = len(mask_rows)
     number_of_columns = len(frame_indices)
@@ -164,7 +148,7 @@ def plot_mask_grid(
         if column == 0:
             axis.set_ylabel(row_titles[row], rotation=0, ha="right", va="center", fontsize=8)
         if row == 0:
-            axis.set_title(f"frame {frame_indices[column] + 1}", fontsize=8)
+            axis.set_title(f"frame {frame_numbers[column]}", fontsize=8)
     figure.tight_layout()
     figure.savefig(output_path, dpi=150)
     plt.close(figure)
@@ -281,44 +265,75 @@ def plot_offset_search(pixel_results: dict, rhythm_result: dict, output_path: Pa
     plt.close(figure)
 
 
-def plot_rhythm(rhythm_result: dict, frames_per_second: int, output_path: Path) -> None:
-    """Top: the two aligned motion curves (standardized); bottom: the correlation over a sliding window
-
-    The moments where the rhythm is lost are marked with dotted lines
-    """
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    figure, (top_axis, bottom_axis) = plt.subplots(2, 1, figsize=(8, 5), sharex=True)
+def draw_motion_curves(axis: plt.Axes, rhythm_result: dict, frames_per_second: int) -> None:
+    """Draw the two aligned motion curves, each standardised (mean 0, spread 1) so their shapes can be compared"""
     times = rhythm_result["frame_numbers"] / frames_per_second
     for color, name in zip(["black", "gray"], ["reference", "learner"]):
         curve = rhythm_result[f"{name}_part"]
-        top_axis.plot(times, (curve - curve.mean()) / curve.std(), color=color, linewidth=1, label=name)
-    top_axis.set_ylabel("movement (standardized)")
-    top_axis.legend(fontsize=8)
-    bottom_axis.plot(rhythm_result["local_frame_numbers"] / frames_per_second, rhythm_result["local"], color="black")
-    bottom_axis.axhline(0, color="gray", linewidth=0.5)
+        axis.plot(times, (curve - curve.mean()) / curve.std(), color=color, linewidth=1, label=name)
+    axis.set_ylabel("movement (standardised)")
+    axis.legend(fontsize=8)
+
+
+def draw_local_correlation(axis: plt.Axes, rhythm_result: dict, frames_per_second: int) -> None:
+    """Draw the correlation over a sliding window, with the moments where the rhythm is lost as dotted lines"""
+    axis.plot(rhythm_result["local_frame_numbers"] / frames_per_second, rhythm_result["local"], color="black")
+    axis.axhline(0, color="gray", linewidth=0.5)
     for frame_number, _ in rhythm_result["lost_moments"]:
-        bottom_axis.axvline(frame_number / frames_per_second, color="gray", linestyle=":")
-        top_axis.axvline(frame_number / frames_per_second, color="gray", linestyle=":")
-    bottom_axis.set_ylim(-1, 1)
+        axis.axvline(frame_number / frames_per_second, color="gray", linestyle=":")
+    axis.set_ylim(-1, 1)
+    axis.set_ylabel("correlation over 2 s")
+
+
+def plot_rhythm(rhythm_result: dict, frames_per_second: int, output_path: Path) -> None:
+    """Top: the two aligned motion curves (standardised); bottom: the correlation over a sliding window"""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure, (top_axis, bottom_axis) = plt.subplots(2, 1, figsize=(8, 5), sharex=True)
+    draw_motion_curves(top_axis, rhythm_result, frames_per_second)
+    draw_local_correlation(bottom_axis, rhythm_result, frames_per_second)
     bottom_axis.set_xlabel("time in the reference window (seconds)")
-    bottom_axis.set_ylabel("correlation over 2 s")
     figure.tight_layout()
     figure.savefig(output_path, dpi=150)
     plt.close(figure)
 
 
-def plot_region_of_interest(image: np.ndarray, region: tuple[int, int, int, int], title: str, output_path: Path) -> None:
-    """One image (a frame, or how often each pixel is a dancer) with the region of interest drawn as a rectangle
+def plot_motion_curves(rhythm_result: dict, frames_per_second: int, output_path: Path) -> None:
+    """The two aligned motion curves alone (the top half of plot_rhythm)"""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure, axis = plt.subplots(figsize=(8, 2.8))
+    draw_motion_curves(axis, rhythm_result, frames_per_second)
+    axis.set_xlabel("time in the reference window (seconds)")
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=150)
+    plt.close(figure)
 
-    region: (top, bottom, left, right), bottom and right excluded
+
+def plot_local_correlation(rhythm_result: dict, frames_per_second: int, output_path: Path) -> None:
+    """The correlation over a sliding window alone, with the lost moments (the bottom half of plot_rhythm)"""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure, axis = plt.subplots(figsize=(8, 2.8))
+    draw_local_correlation(axis, rhythm_result, frames_per_second)
+    axis.set_xlabel("time in the reference window (seconds)")
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=150)
+    plt.close(figure)
+
+
+def plot_score_by_offset(rhythm_result: dict, marked_offsets: dict, frames_per_second: int, output_path: Path) -> None:
+    """Rhythm score for each time offset (in seconds), with some offsets marked by vertical lines
+
+    marked_offsets: {label: offset in frames}, for example {"by ear": 0, "from the music": 5}
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    top, bottom, left, right = region
-    figure, axis = plt.subplots(figsize=(6, 3.6))
-    axis.imshow(image, cmap="gray", vmin=0, vmax=1)
-    outline = plt.Rectangle((left - 0.5, top - 0.5), right - left, bottom - top, fill=False, edgecolor="red", linewidth=1.5)
-    axis.add_patch(outline)
-    axis.set_title(title, fontsize=9)
+    figure, axis = plt.subplots(figsize=(7, 3))
+    offsets_seconds = np.array(rhythm_result["offsets_tried"]) / frames_per_second
+    axis.plot(offsets_seconds, rhythm_result["correlation_by_offset"], color="black")
+    line_styles = ["--", ":"]
+    for line_style, (label, offset) in zip(line_styles, marked_offsets.items()):
+        axis.axvline(offset / frames_per_second, color="gray", linestyle=line_style, label=label)
+    axis.set_xlabel("time offset of the learner (seconds)")
+    axis.set_ylabel("rhythm score")
+    axis.legend(fontsize=8)
     figure.tight_layout()
     figure.savefig(output_path, dpi=150)
     plt.close(figure)
@@ -326,24 +341,10 @@ def plot_region_of_interest(image: np.ndarray, region: tuple[int, int, int, int]
 
 def show_figure(image_path: Path) -> None:
     """Show a saved PNG or GIF inside the notebook (our plot functions save files and never open a window)"""
+    # Imported here, not at the top, so that main.py does not need IPython
+    from IPython.display import Image as IPythonImage
+    from IPython.display import display
     display(IPythonImage(filename=str(image_path)))
-
-
-def plot_soft_threshold_curve(threshold: float, output_path: Path) -> None:
-    """Plot soft_threshold(x, threshold) against x, next to the line y = x"""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    inputs = np.linspace(-2, 2, 401)
-    outputs = soft_threshold(inputs, threshold)
-    figure, axis = plt.subplots(figsize=(5, 3.5))
-    axis.plot(inputs, inputs, color="gray", linestyle="--", label="y = x (no change)")
-    axis.plot(inputs, outputs, color="black", label=f"soft threshold, tau = {threshold}")
-    axis.axvspan(-threshold, threshold, color="lightgray", alpha=0.5, label="set to exactly 0")
-    axis.set_xlabel("input x")
-    axis.set_ylabel("output")
-    axis.legend(fontsize=8)
-    figure.tight_layout()
-    figure.savefig(output_path, dpi=150)
-    plt.close(figure)
 
 
 def plot_small_matrices(matrices: list[np.ndarray], titles: list[str], output_path: Path) -> None:

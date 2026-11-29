@@ -62,13 +62,6 @@ def comparison_silhouettes(
     return reference_silhouettes, learner_silhouettes, reference_box, learner_box
 
 
-def search_settings(start_offset: int, max_shift: int, manual_offset: int | None) -> tuple[int, int]:
-    """With a manual offset, the search is reduced to that single offset (shift 0)"""
-    if manual_offset is None:
-        return start_offset, max_shift
-    return manual_offset, 0
-
-
 def pixel_comparison(
     reference_silhouettes: np.ndarray, learner_silhouettes: np.ndarray, start_offset: int, max_shift: int,
     min_overlap: int, repeats: int, seed: int, percentile: float,

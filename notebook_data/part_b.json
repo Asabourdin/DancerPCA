@@ -1,0 +1,45 @@
+{
+ "largest_drift": 0.5907799766489849,
+ "runs": {
+  "noise": {
+   "noise_level": 0.0017645960173952786,
+   "low_rank_weight": 0.247043442435339,
+   "sparse_weight": 0.00984589172660862,
+   "rank": 364
+  },
+  "candes": {
+   "noise_level": 0.0017645960173952786,
+   "low_rank_weight": 0.247043442435339,
+   "sparse_weight": 0.002058695353627825,
+   "rank": 45
+  }
+ },
+ "lighting_f1": {
+  "original": {
+   "Robust PCA": 0.7157362545976959,
+   "classic PCA": 0.6582781719681926,
+   "temporal median": 0.7421334132759116
+  },
+  "ramp": {
+   "Robust PCA": 0.7118256802783727,
+   "classic PCA": 0.650504508788967,
+   "temporal median": 0.44129425446663273
+  },
+  "step at 100": {
+   "Robust PCA": 0.6853643929482369,
+   "classic PCA": 0.6536771949312261,
+   "temporal median": 0.5211701506484683
+  },
+  "step at 200": {
+   "Robust PCA": 0.6933327749870053,
+   "classic PCA": 0.6584852542333491,
+   "temporal median": 0.5491448367987128
+  }
+ },
+ "shown_frame_numbers": [
+  45,
+  134,
+  267,
+  356
+ ]
+}

@@ -42,6 +42,11 @@ def download_video(url: str, output_dir: Path) -> Path:
     Inputs: the video URL and the folder where the file goes
     Output: the path of the downloaded .mp4 file
     """
+    # Already on disk: use it, without contacting YouTube (works offline)
+    saved_path = output_dir / f"{video_name(url)}.mp4"
+    if saved_path.exists():
+        print(f"Video already downloaded: {saved_path}")
+        return saved_path
     output_dir.mkdir(parents=True, exist_ok=True)
     options = {
         # Video only, at most 720p: we shrink it to 160 x 90 anyways
@@ -110,18 +115,24 @@ def load_frames(frames_dir: Path) -> np.ndarray:
     return np.stack(frames)
 
 
-def load_color_frames(frames_dir: Path) -> np.ndarray:
-    """Load the color PNG frames of a folder, in order
+# Small text file saved next to the frames: which video and which settings they come from
+EXTRACTION_FILE = "extraction.txt"
 
-    Output: a uint8 array of shape (T, height, width, 3) with values from 0 to 255
-    """
-    frame_paths = sorted(frames_dir.glob("frame_*.png"))
-    if len(frame_paths) == 0:
-        raise FileNotFoundError(f"No frames found in {frames_dir}")
-    frames = []
-    for frame_path in frame_paths:
-        frames.append(np.asarray(Image.open(frame_path).convert("RGB")))
-    return np.stack(frames)
+
+def extraction_description(
+    source: str, start_seconds: float, duration_seconds: float, frames_per_second: int, frame_width: int, frame_height: int
+) -> str:
+    """One line that describes a frame extraction: the video and every setting that changes the frames"""
+    return (f"source={source} start={start_seconds} duration={duration_seconds} "
+            f"fps={frames_per_second} size={frame_width}x{frame_height}")
+
+
+def frames_are_ready(frames_dir: Path, description: str) -> bool:
+    """True if frames_dir already holds frames extracted with exactly these settings"""
+    description_path = frames_dir / EXTRACTION_FILE
+    if not description_path.exists():
+        return False
+    return description_path.read_text() == description
 
 
 def prepare_video(
@@ -134,9 +145,15 @@ def prepare_video(
     frame_width: int,
     frame_height: int,
 ) -> np.ndarray:
-    """Go from a URL or a local file to an array of frames.
-    Output: a float array of shape (T, height, width) with values in [0, 1].
+    """Go from a URL or a local file to an array of frames
+
+    If frames_dir already holds the frames of this video with the same settings, they are loaded as they are
+    Output: a float array of shape (T, height, width) with values in [0, 1]
     """
+    description = extraction_description(source, start_seconds, duration_seconds, frames_per_second, frame_width, frame_height)
+    if frames_are_ready(frames_dir, description):
+        # Same video and same settings as last time: reuse the frames, no download and no ffmpeg
+        return load_frames(frames_dir)
     if is_url(source):
         #if the source is a url then the first step is to download the video
         video_path = download_video(source, raw_video_dir)
@@ -148,6 +165,7 @@ def prepare_video(
         video_path, frames_dir, start_seconds, duration_seconds,
         frames_per_second, frame_width, frame_height,
     )
+    (frames_dir / EXTRACTION_FILE).write_text(description)
     return load_frames(frames_dir)
 
 

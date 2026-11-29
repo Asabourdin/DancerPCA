@@ -15,11 +15,6 @@ from rpca_dance.operators import singular_value_threshold, soft_threshold
 STEP_SIZE = 0.5
 
 
-def default_lambda(matrix: np.ndarray) -> float:
-    """Return 1 / sqrt(max(n, T)), the usual ratio lambda2 / lambda1 (Candes, Li, Ma, Wright, 2011)"""
-    return 1.0 / np.sqrt(max(matrix.shape))
-
-
 def estimate_noise_level(matrix: np.ndarray) -> float:
     """Estimate the noise standard deviation sigma with the MAD rule
 
@@ -180,9 +175,3 @@ def rpca_fista(
             break
     history["run_time"] = time.perf_counter() - start_time
     return low_rank_part, sparse_part, history
-
-
-def objective_never_increases(history: dict) -> bool:
-    """Return True if the objective in the history never goes up from one iteration to the next"""
-    steps = np.diff(history["objective"])
-    return bool(np.all(steps <= 0))

@@ -20,6 +20,11 @@ def download_audio(url: str, output_dir: Path) -> Path:
     The video files only hold the images, so the sound is downloaded on its own, as <id>_audio.<ext>
     Output: the path of the audio file
     """
+    # Already on disk: use it, without contacting YouTube (works offline)
+    saved_paths = sorted(output_dir.glob(f"{video_name(url)}_audio.*"))
+    if len(saved_paths) > 0:
+        print(f"Audio already downloaded: {saved_paths[0]}")
+        return saved_paths[0]
     output_dir.mkdir(parents=True, exist_ok=True)
     options = {
         "format": "bestaudio[ext=m4a]/bestaudio",

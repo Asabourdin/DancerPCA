@@ -12,9 +12,10 @@ DATA_DIR = PROJECT_ROOT / "data"
 RAW_VIDEO_DIR = DATA_DIR / "raw"
 FRAMES_DIR = DATA_DIR / "frames"
 GROUND_TRUTH_DIR = PROJECT_ROOT / "ground_truth"  # hand-made masks, tracked by git
-TO_ANNOTATE_DIR = DATA_DIR / "to_annotate"  # video frames, never committed
 RESULTS_DIR = PROJECT_ROOT / "results"
 DECOMPOSITIONS_DIR = RESULTS_DIR / "decompositions"
+# Small results the notebook reads (tracked by git): written by main.py at the end of each run on the reference video
+NOTEBOOK_DATA_DIR = PROJECT_ROOT / "notebook_data"
 
 
 # CORTIS GO dance practice video
@@ -28,10 +29,6 @@ DURATION_SECONDS = 50.0
 FRAMES_PER_SECOND = 8
 FRAME_WIDTH = 160
 FRAME_HEIGHT = 90
-
-# Color frames (4 times larger): the frames to annotate by hand, and the size of the hand-made masks
-COLOR_FRAME_WIDTH = 640
-COLOR_FRAME_HEIGHT = 360
 
 # Second resolution, only for the resolution comparison of stage 5
 HIGH_RES_FRAME_WIDTH = 320
@@ -70,7 +67,6 @@ SIMULATION_TRIALS = 3
 SIMULATION_LOW_RANK_WEIGHT = 0.1
 # Success: ||L_hat - L0||_F < factor * lambda1 * sqrt(r) and rank(L_hat) = r
 SIMULATION_SUCCESS_FACTOR = 3
-SENSITIVITY_FACTORS = [2, 3, 5]
 
 # SDP check with CVXPY
 SDP_CHECK_SIZE = 30
@@ -84,10 +80,6 @@ SDP_CHECK_MAX_ITERATIONS = 20000
 # Masks and evaluation
 # A pixel belongs to a dancer when |S| is above this value (pixels are in [0, 1])
 MASK_THRESHOLD = 0.1
-USE_OTSU_THRESHOLD = False
-
-# Number of frames exported for hand annotation (color frames, 640 x 360)
-NUMBER_OF_FRAMES_TO_ANNOTATE = 10
 
 # Baselines
 CLASSIC_PCA_RANK = 1
@@ -109,9 +101,6 @@ LEARNER_START_OFFSET_FRAMES = 0
 MAX_OFFSET_FRAMES = 40
 # An offset must leave at least this many pairs of frames to be considered
 MIN_OVERLAP_FRAMES = 80
-
-# Set to an integer to force the offset instead of searching for it
-MANUAL_OFFSET_FRAMES = None
 
 
 # Lighting stress test (stage 5): artificial brightness changes added to M
@@ -143,8 +132,6 @@ LEARNER_VIDEOS = {
         "region_of_interest": (28, 74, 46, 146),
     },
 }
-# Learner used by main.py when no --learner is given
-DEFAULT_LEARNER = "group"
 
 # Unison passages of the choreography (all members do the same moves), in seconds of the reference video,
 # chosen from the choreography before looking at any score: 0:26 to 0:36 and 0:46 to 0:53

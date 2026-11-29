@@ -18,17 +18,6 @@ def foreground_masks(
     return np.abs(foreground_frames) > threshold
 
 
-def otsu_threshold(foreground_matrix: np.ndarray) -> float:
-    """Pick the threshold on |foreground| automatically with Otsu's method
-
-    Otsu chooses the gray level that best splits the values into two groups (the two groups have the smallest total variance). Values are clipped to [0, 1]
-    Output: a threshold between 0 and 1
-    """
-    gray_levels = (np.clip(np.abs(foreground_matrix), 0, 1) * 255).astype(np.uint8)
-    otsu_level, _ = cv2.threshold(gray_levels, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    return float(otsu_level) / 255
-
-
 def resize_masks(masks: np.ndarray, frame_height: int, frame_width: int) -> np.ndarray:
     """Change the size of binary masks of shape (T, height, width)
 
