@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rpca_dance.walkthrough import PART_C_CURVES, read_part_b, read_part_c, save_part_b, write_json
+from rpca_dance.pipeline import PART_C_CURVES, read_part_b, read_part_c, save_part_b, write_json
 
 
 def test_part_b_round_trip(tmp_path):

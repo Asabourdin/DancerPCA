@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rpca_dance.baselines import temporal_median
+from rpca_dance.evaluation import temporal_median
 from rpca_dance.lighting import apply_brightness, brightness_ramp, brightness_step
 
 

@@ -1,14 +1,38 @@
-"""Robust PCA solved by proximal gradient descent on the penalized problem
+"""The two proximal operators, Robust PCA by proximal gradient descent and FISTA, and the rules to choose lambda
 
 Problem: minimize F(L, S) = 1/2 ||M - L - S||_F^2 + lambda1 ||L||_* + lambda2 ||S||_1
-The algorithm only uses the two proximal operators of operators.py
+The algorithms only use the two proximal operators: soft thresholding and singular value thresholding
 """
 
 import time
 
 import numpy as np
 
-from rpca_dance.operators import singular_value_threshold, soft_threshold
+
+def soft_threshold(matrix: np.ndarray, threshold: float) -> np.ndarray:
+    """Shrink every entry towards 0 by threshold, and set small entries to exactly 0
+
+    Formula, entry by entry: sign(x) * max(|x| - threshold, 0)
+    -> the operator of the l1 norm: it gives the sparse part
+    """
+    shrunk_sizes = np.maximum(np.abs(matrix) - threshold, 0.0)
+    return np.sign(matrix) * shrunk_sizes
+
+
+def singular_value_threshold(matrix: np.ndarray, threshold: float) -> tuple[np.ndarray, np.ndarray]:
+    """Soft-threshold the singular values of a matrix, then rebuild it
+
+    It is the proximal operator of the nuclear norm: it gives the low-rank part
+    Singular values below threshold become 0, so the rank goes down
+    Output: the rebuilt matrix, and its new singular values (their number of non-zeros is the rank, their sum is the nuclear norm)
+    """
+    # Reduced SVD: matrix = dot product of U, diag(singular_values), Vt
+    left_vectors, singular_values, right_vectors_transposed = np.linalg.svd(matrix, full_matrices=False)
+    new_singular_values = soft_threshold(singular_values, threshold)
+    # Multiplying the columns of U by the new values is the same as the dot prod of U and diag(values), but faster
+    rebuilt_matrix = (left_vectors * new_singular_values) @ right_vectors_transposed
+    return rebuilt_matrix, new_singular_values
+
 
 # The gradient of 1/2 ||M - L - S||^2 with respect to the pair (L, S) is
 # (-(M - L - S), -(M - L - S)). It is 2-Lipschitz, so the step size is 1/2.
@@ -48,6 +72,22 @@ def candes_weights(low_rank_weight: float, shape: tuple[int, int]) -> tuple[floa
     Output: lambda1, lambda2
     """
     return low_rank_weight, float(low_rank_weight / np.sqrt(max(shape)))
+
+
+def choose_weights(matrix: np.ndarray, rule: str) -> tuple[float, float, float]:
+    """Pick lambda1 and lambda2 for the video
+
+    rule "noise": lambda1 and lambda2 from the noise level (Lasso chapter)
+    rule "candes": same lambda1, and lambda2 = lambda1 / sqrt(max(n, T)) (Candes et al., 2011)
+    Output: lambda1, lambda2, and the estimated noise level sigma
+    """
+    noise_level = estimate_noise_level(matrix)
+    low_rank_weight, sparse_weight = noise_based_weights(noise_level, matrix.shape)
+    if rule == "candes":
+        low_rank_weight, sparse_weight = candes_weights(low_rank_weight, matrix.shape)
+    elif rule != "noise":
+        raise ValueError(f"Unknown lambda rule: {rule}")
+    return low_rank_weight, sparse_weight, noise_level
 
 
 def new_history() -> dict:

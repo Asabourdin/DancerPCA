@@ -1,18 +1,88 @@
-"""F1 scores against hand-made masks, and run times"""
+"""Masks from S, the two baselines (classic PCA and the temporal median), and the F1 score against the hand-made masks"""
 
 import itertools
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
 
-from rpca_dance.masks import resize_masks
+from rpca_dance.video import matrix_to_frames
 
 
-def frame_numbers_to_annotate(number_of_frames: int, count: int) -> list[int]:
-    """Pick `count` evenly spaced frame numbers between 1 and number_of_frames (1 = first frame)"""
-    evenly_spaced = np.linspace(1, number_of_frames, count)
-    return [int(round(value)) for value in evenly_spaced]
+def foreground_masks(
+    foreground_matrix: np.ndarray, frame_height: int, frame_width: int, threshold: float
+) -> np.ndarray:
+    """A pixel is a dancer pixel when |foreground| > threshold
+
+    Input: a matrix of shape (height * width, T), for example S
+    Output: a boolean array of shape (T, height, width)
+    """
+    foreground_frames = matrix_to_frames(foreground_matrix, frame_height, frame_width)
+    return np.abs(foreground_frames) > threshold
+
+
+def resize_masks(masks: np.ndarray, frame_height: int, frame_width: int) -> np.ndarray:
+    """Change the size of binary masks of shape (T, height, width)
+
+    Each new pixel takes the share of dancer pixels it covers (area averaging), and is a dancer pixel if this share is above one half
+    """
+    resized = []
+    for mask in masks:
+        shares = cv2.resize(mask.astype(np.float32), (frame_width, frame_height), interpolation=cv2.INTER_AREA)
+        resized.append(shares > 0.5)
+    return np.stack(resized)
+
+
+def keep_region(frames: np.ndarray, region: tuple[int, int, int, int] | None) -> np.ndarray:
+    """Set everything outside a fixed region of interest to zero (False for masks)
+
+    Used for a learner filmed outdoors: people walking far behind the dancers end up in S, but outside the region
+    frames: masks or S, of shape (T, height, width); region: (top, bottom, left, right), bottom and right excluded,
+    or None to keep the whole frame
+    """
+    if region is None:
+        return frames
+    top, bottom, left, right = region
+    inside = np.zeros(frames.shape[1:], dtype=bool)
+    inside[top:bottom, left:right] = True
+    return frames * inside
+
+
+def classic_pca(matrix: np.ndarray, rank: int) -> tuple[np.ndarray, np.ndarray]:
+    """Classic PCA as a background model: keep the best rank-r approximation of M
+
+    Truncated SVD: L = sum of the first `rank` singular triplets, S = M - L
+    It is the best fit in the least-squares sense, so a large outlier pulls L towards it ("blends" into the background)
+    Output: L and S
+    """
+    left_vectors, singular_values, right_vectors_transposed = np.linalg.svd(matrix, full_matrices=False)
+    low_rank_part = (left_vectors[:, :rank] * singular_values[:rank]) @ right_vectors_transposed[:rank]
+    return low_rank_part, matrix - low_rank_part
+
+
+def temporal_median(matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Background = the median of each pixel over time; foreground = M - background
+
+    Each dancer covers a pixel less than half of the time, so the median gives the empty studio
+    Output: L (the median column repeated T times) and S = M - L
+    """
+    median_background = np.median(matrix, axis=1, keepdims=True)
+    low_rank_part = np.repeat(median_background, matrix.shape[1], axis=1)
+    return low_rank_part, matrix - low_rank_part
+
+
+def baseline_masks(matrix: np.ndarray, frame_height: int, frame_width: int, threshold: float, pca_rank: int) -> dict:
+    """Masks of the two quick baselines, classic PCA and the temporal median: {method name: masks}
+
+    Both use the same threshold on |S| as Robust PCA, so only the background model changes
+    """
+    _, pca_foreground = classic_pca(matrix, pca_rank)
+    _, median_foreground = temporal_median(matrix)
+    return {
+        "classic PCA": foreground_masks(pca_foreground, frame_height, frame_width, threshold),
+        "temporal median": foreground_masks(median_foreground, frame_height, frame_width, threshold),
+    }
 
 
 def load_ground_truth(ground_truth_dir: Path, frame_height: int, frame_width: int) -> dict:
@@ -67,74 +137,3 @@ def mean_f1(scores: dict) -> dict:
     for method_name, values in scores.items():
         means[method_name] = float(values.mean())
     return means
-
-
-def evaluate_if_possible(method_masks: dict, ground_truth_dir: Path, frame_height: int, frame_width: int) -> dict | None:
-    """Run evaluate_methods if hand-made masks exist; otherwise print a clear message and return None"""
-    truth = load_ground_truth(ground_truth_dir, frame_height, frame_width)
-    if len(truth) == 0:
-        print(f"No hand-made masks found in {ground_truth_dir}: skipping the F1 evaluation.")
-        return None
-    print(f"Found {len(truth)} hand-made masks: computing F1 scores.")
-    return evaluate_methods(method_masks, truth)
-
-
-def describe_mask_file(mask_path: Path) -> dict:
-    """Check one hand-made mask: its size, its image mode, and how many pixels are not pure black or white
-
-    Gray pixels come from anti-aliasing on the edges of the drawing; transparent pixels come from an
-    RGBA export. Both are handled by load_ground_truth (gray > 127 is a dancer, transparent pixels are black here)
-    """
-    image = Image.open(mask_path)
-    gray_levels = np.asarray(image.convert("L"))
-    in_between = (gray_levels > 0) & (gray_levels < 255)
-    transparent_pixels = 0
-    if image.mode == "RGBA":
-        transparent_pixels = int(np.sum(np.asarray(image)[:, :, 3] == 0))
-    return {
-        "name": mask_path.name,
-        "width": image.size[0],
-        "height": image.size[1],
-        "mode": image.mode,
-        "gray_pixels": int(np.sum(in_between)),
-        "transparent_pixels": transparent_pixels,
-        "dancer_share": float(np.mean(gray_levels > 127)),
-    }
-
-
-def mask_iou(first_masks: np.ndarray, second_masks: np.ndarray) -> float:
-    """Intersection over union of two sets of boolean masks of the same shape (1 = same masks)"""
-    intersection = np.sum(first_masks & second_masks)
-    union = np.sum(first_masks | second_masks)
-    if union == 0:
-        return 1.0
-    return float(intersection / union)
-
-
-def print_f1_table(scores: dict, frame_numbers: list[int], title: str) -> None:
-    """Print the F1 scores: one row per method, one column per annotated frame, then the mean"""
-    print(title)
-    header = "".join([f"{number:>7d}" for number in frame_numbers])
-    print(f"{'method':<24s}{header}{'mean':>8s}")
-    for method_name, values in scores.items():
-        row = "".join([f"{value:7.3f}" for value in values])
-        print(f"{method_name:<24s}{row}{values.mean():8.3f}")
-
-
-def precision_and_recall(method_masks: dict, truth: dict) -> dict:
-    """Precision and recall of each method, pooled over all annotated frames
-
-    precision = TP / (TP + FP): the share of marked pixels that are really dancer pixels (low with shadows)
-    recall = TP / (TP + FN): the share of dancer pixels that are found (low with holes)
-    Output: {method name: (precision, recall)}
-    """
-    frame_indices = [frame_number - 1 for frame_number in sorted(truth)]
-    true_masks = np.stack([truth[frame_number] for frame_number in sorted(truth)])
-    rates = {}
-    for method_name, masks in method_masks.items():
-        predicted = masks[frame_indices]
-        true_positives = np.sum(predicted & true_masks)
-        precision = true_positives / max(np.sum(predicted), 1)
-        recall = true_positives / max(np.sum(true_masks), 1)
-        rates[method_name] = (float(precision), float(recall))
-    return rates

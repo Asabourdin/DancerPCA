@@ -3,8 +3,8 @@
 import numpy as np
 
 from rpca_dance.rhythm import (
-    autocorrelation, curve_correlation, find_rhythm_offset, local_correlation, motion_curve, passage_selection,
-    rhythm_chance_level, selected_chance_level, selected_pairs,
+    curve_correlation, find_rhythm_offset, local_correlation, motion_curve, passage_selection, rhythm_chance_level,
+    selected_chance_level, selected_pairs,
 )
 
 
@@ -38,11 +38,9 @@ def test_chance_level_uses_the_same_search():
     assert level < 0.99  # a random curve shifted in a circle does not match itself
 
 
-def test_local_correlation_and_autocorrelation():
-    wave = np.sin(np.arange(64) * 2 * np.pi / 16)  # repeats every 16 values
+def test_local_correlation_of_a_curve_with_itself_is_one():
+    wave = np.sin(np.arange(64) * 2 * np.pi / 16)
     assert np.allclose(local_correlation(wave, wave, 8), 1.0)
-    lags, correlations = autocorrelation(wave, 4, 20)
-    assert lags[np.argmax(correlations)] == 16
 
 
 def test_passage_selection_keeps_the_right_frames():

@@ -3,9 +3,8 @@
 import numpy as np
 from PIL import Image
 
-from rpca_dance.audio import download_audio
 from rpca_dance.video import (
-    EXTRACTION_FILE, download_video, extraction_description, frames_are_ready, frames_to_matrix, is_url,
+    EXTRACTION_FILE, download_audio, download_video, extraction_description, frames_are_ready, frames_to_matrix, is_url,
     matrix_to_frames, prepare_video,
 )
 

@@ -1,12 +1,43 @@
-"""Synthetic low-rank + sparse matrices and the success grid (phase transition diagram)"""
+"""Synthetic examples: the toy video, random low-rank + sparse matrices, the success grid, and the CVXPY check"""
 
 import itertools
+import time
 from pathlib import Path
 
+import cvxpy as cp
 import numpy as np
 
-from rpca_dance.baselines import classic_pca
+from rpca_dance.evaluation import classic_pca
 from rpca_dance.rpca import rpca_fista
+
+
+def make_toy_example() -> tuple[np.ndarray, np.ndarray]:
+    """Build the toy video: an empty studio under changing light, plus one dancer
+
+    Studio b = (0.5, 0.5, 0.2, 0.8), brightness 1.0 / 0.9 / 1.1 for the 3 frames
+    The dancer adds +0.6 to pixel 3 in frame 2
+    Output: the background (4 x 3, rank 1) and the dancer (4 x 3, one non-zero); M is their sum
+    """
+    studio = np.array([0.5, 0.5, 0.2, 0.8])
+    brightness = np.array([1.0, 0.9, 1.1])
+    # Each column is the studio times the brightness of that frame -> rank 1
+    background = np.outer(studio, brightness)
+    dancer = np.zeros((4, 3))
+    dancer[2, 1] = 0.6  # pixel 3, frame 2 (Python counts from 0)
+    return background, dancer
+
+
+def singular_values(matrix: np.ndarray) -> np.ndarray:
+    """Return the singular values of a matrix, from the largest to the smallest"""
+    return np.linalg.svd(matrix, compute_uv=False)
+
+
+def print_matrix(title: str, matrix: np.ndarray) -> None:
+    """Print a small matrix with 3 decimals, under a title (rows = pixels, columns = frames)"""
+    print(title)
+    # Adding 0.0 turns -0.0 (from soft thresholding) into 0.0, so the zeros print without a minus sign
+    print(np.array2string(matrix + 0.0, precision=3, suppress_small=True))
+    print()
 
 
 def make_low_rank_plus_sparse(
@@ -120,3 +151,57 @@ def load_results(input_path: Path) -> dict:
     """Load simulation results saved by save_results"""
     saved = np.load(input_path)
     return {key: saved[key] for key in saved.files}
+
+
+def solve_with_cvxpy(
+    matrix: np.ndarray, low_rank_weight: float, sparse_weight: float
+) -> tuple[np.ndarray, np.ndarray, float, float, str]:
+    """Solve min 1/2 ||M - L - S||_F^2 + lambda1 ||L||_* + lambda2 ||S||_1 with CVXPY
+
+    cp.normNuc is the nuclear norm, cp.norm1 the sum of the absolute values of all entries
+    Output: L, S, the optimal objective value, the run time in seconds, the solver name
+    """
+    low_rank_variable = cp.Variable(matrix.shape)
+    sparse_variable = cp.Variable(matrix.shape)
+    fit_term = 0.5 * cp.sum_squares(matrix - low_rank_variable - sparse_variable)
+    penalty = low_rank_weight * cp.normNuc(low_rank_variable) + sparse_weight * cp.norm1(sparse_variable)
+    problem = cp.Problem(cp.Minimize(fit_term + penalty))
+    start_time = time.perf_counter()
+    problem.solve()
+    run_time = time.perf_counter() - start_time
+    solver_name = problem.solver_stats.solver_name
+    return low_rank_variable.value, sparse_variable.value, float(problem.value), run_time, solver_name
+
+
+def make_check_problem(size: int, rank: int, sparsity: float, seed: int) -> tuple[np.ndarray, float, float]:
+    """Build a random M = L0 + S0 for the check, with lambda1 = 0.1 and lambda2 = lambda1 / sqrt(size)
+
+    Output: M, lambda1, lambda2
+    """
+    random_generator = np.random.default_rng(seed)
+    low_rank, sparse = make_low_rank_plus_sparse(size, rank, sparsity, random_generator)
+    low_rank_weight = 0.1
+    return low_rank + sparse, low_rank_weight, low_rank_weight / np.sqrt(size)
+
+
+def compare_with_cvxpy(
+    size: int, rank: int, sparsity: float, seed: int, tolerance: float, max_iterations: int
+) -> dict:
+    """Solve the same problem with our FISTA solver and with CVXPY, and compare the answers
+
+    Output: a dictionary with both objective values, the relative gap between them, the relative differences between the two L and the two S, both run times, the solver name
+    """
+    matrix, low_rank_weight, sparse_weight = make_check_problem(size, rank, sparsity, seed)
+    our_low_rank, our_sparse, history = rpca_fista(matrix, low_rank_weight, sparse_weight, tolerance, max_iterations)
+    cvx_low_rank, cvx_sparse, cvx_objective, cvx_time, solver_name = solve_with_cvxpy(matrix, low_rank_weight, sparse_weight)
+    our_objective = history["objective"][-1]
+    return {
+        "our_objective": our_objective,
+        "cvxpy_objective": cvx_objective,
+        "objective_gap": abs(our_objective - cvx_objective) / cvx_objective,
+        "low_rank_difference": np.linalg.norm(our_low_rank - cvx_low_rank) / np.linalg.norm(cvx_low_rank),
+        "sparse_difference": np.linalg.norm(our_sparse - cvx_sparse) / np.linalg.norm(cvx_sparse),
+        "our_time": history["run_time"],
+        "cvxpy_time": cvx_time,
+        "solver": solver_name,
+    }

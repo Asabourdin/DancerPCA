@@ -1,4 +1,4 @@
-"""Video preparation: download, cut, resize, grayscale, frames <-> matrix"""
+"""Video and sound files: download, cut, resize, grayscale, frames <-> matrix, camera drift, sound window"""
 
 import shutil
 import subprocess
@@ -75,19 +75,17 @@ def extract_frames(
     frames_per_second: int,
     frame_width: int,
     frame_height: int,
-    pixel_format: str = "gray16le",
 ) -> None:
     """Cut a time window from the video and save it as small PNG frames
 
     ffmpeg does all the work: it keeps the window, samples the frames resizes them and converts them to gray. Old frames in frames_dir are deleted.
-    pixel_format: "gray16le" (16-bit gray, for Robust PCA) or "rgb24" (color, for hand annotation)
     """
     check_ffmpeg_installed()
     if frames_dir.exists():
         shutil.rmtree(frames_dir)
     frames_dir.mkdir(parents=True)
     # gray16le: 16-bit gray levels, so small changes are not rounded away (needed to measure the noise)
-    video_filter = f"fps={frames_per_second},scale={frame_width}:{frame_height},format={pixel_format}"
+    video_filter = f"fps={frames_per_second},scale={frame_width}:{frame_height},format=gray16le"
     command = [
         "ffmpeg", "-loglevel", "error",
         "-ss", str(start_seconds),
@@ -184,32 +182,8 @@ def matrix_to_frames(matrix: np.ndarray, frame_height: int, frame_width: int) ->
     return matrix.T.reshape(number_of_frames, frame_height, frame_width)
 
 
-def check_fixed_camera(frames: np.ndarray) -> dict:
-    """Measure how much the video changes from one frame to the next
-
-    If the camera is fixed, the jumps stay small and similar over time.
-    A camera move or a cut shows up as one jump much bigger than the others
-    Input: frames of shape (T, height, width)
-    Output: a dictionary with the per-pixel median image, the T - 1 frame-to-frame differences (mean absolute change of the pixels), the biggest jump, the frame where it happens, the median jump and their ratio
-    """
-    median_image = np.median(frames, axis=0)
-    # Mean over the pixels of |frame t+1 - frame t|, for every t at once
-    frame_differences = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
-    largest_jump_index = int(np.argmax(frame_differences))
-    largest_jump = float(frame_differences[largest_jump_index])
-    median_jump = float(np.median(frame_differences))
-    return {
-        "median_image": median_image,
-        "frame_differences": frame_differences,
-        "largest_jump": largest_jump,
-        "largest_jump_frame": largest_jump_index + 1,  # the jump is between this frame and the one before
-        "median_jump": median_jump,
-        "jump_ratio": largest_jump / median_jump,
-    }
-
-
 def camera_drift(frames: np.ndarray, block_frames: int) -> np.ndarray:
-    """Slow camera move (pan or tilt), which check_fixed_camera cannot see because it has no sudden jump
+    """Slow camera move (pan or tilt) over the clip
 
     We cut the video into blocks of block_frames frames and take the median image of each block (the dancers move,
     so they mostly disappear from the median). Phase correlation then finds the shift (in pixels) that best moves
@@ -223,3 +197,52 @@ def camera_drift(frames: np.ndarray, block_frames: int) -> np.ndarray:
         block_image = np.median(frames[start:start + block_frames], axis=0).astype(np.float32)
         shifts[position], _ = cv2.phaseCorrelate(first_image, block_image)
     return shifts
+
+
+def download_audio(url: str, output_dir: Path) -> Path:
+    """Download the sound track of a video with yt-dlp, unless it is already downloaded
+
+    The video files only hold the images, so the sound is downloaded on its own, as <id>_audio.<ext>
+    Output: the path of the audio file
+    """
+    # Already on disk: use it, without contacting YouTube (works offline)
+    saved_paths = sorted(output_dir.glob(f"{video_name(url)}_audio.*"))
+    if len(saved_paths) > 0:
+        print(f"Audio already downloaded: {saved_paths[0]}")
+        return saved_paths[0]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    options = {
+        "format": "bestaudio[ext=m4a]/bestaudio",
+        "outtmpl": str(output_dir / "%(id)s_audio.%(ext)s"),
+        "quiet": True,
+        "noprogress": True,
+    }
+    with yt_dlp.YoutubeDL(options) as downloader:
+        info = downloader.extract_info(url, download=False)
+        audio_path = Path(downloader.prepare_filename(info))
+        if audio_path.exists():
+            print(f"Audio already downloaded: {audio_path}")
+            return audio_path
+        print("Downloading the audio...")
+        downloader.download([url])
+    return audio_path
+
+
+def load_audio_window(audio_path: Path, start_seconds: float, duration_seconds: float, sample_rate: int) -> np.ndarray:
+    """Cut a time window of the sound with ffmpeg, in mono at a low sample rate
+
+    ffmpeg writes 16-bit samples to its output, which we read directly (no file)
+    Output: a float array of samples between -1 and 1
+    """
+    check_ffmpeg_installed()
+    command = [
+        "ffmpeg", "-loglevel", "error",
+        "-ss", str(start_seconds),
+        "-t", str(duration_seconds),
+        "-i", str(audio_path),
+        "-ac", "1",  # mono
+        "-ar", str(sample_rate),
+        "-f", "s16le", "-",
+    ]
+    raw_bytes = subprocess.run(command, check=True, capture_output=True).stdout
+    return np.frombuffer(raw_bytes, dtype=np.int16) / 32768

@@ -3,10 +3,9 @@
 import numpy as np
 
 import config
-from rpca_dance.baselines import classic_pca
+from rpca_dance.evaluation import classic_pca
 from rpca_dance.rpca import rpca_fista, rpca_proximal_gradient
-from rpca_dance.simulation import make_low_rank_plus_sparse
-from rpca_dance.toy import make_toy_example
+from rpca_dance.simulation import make_low_rank_plus_sparse, make_toy_example
 
 
 def test_classic_pca_smears_the_dancer():

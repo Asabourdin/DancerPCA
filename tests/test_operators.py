@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rpca_dance.operators import singular_value_threshold, soft_threshold
+from rpca_dance.rpca import singular_value_threshold, soft_threshold
 
 
 def test_soft_threshold_on_small_numbers():

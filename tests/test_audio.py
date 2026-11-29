@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from rpca_dance.audio import amplitude_envelope, audio_offset_frames, audio_peak_check, envelope_offset
+from rpca_dance.rhythm import amplitude_envelope, audio_offset_frames, audio_peak_check, envelope_offset
 
 
 def test_envelope_is_the_mean_loudness_per_block():

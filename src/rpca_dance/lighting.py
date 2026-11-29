@@ -29,3 +29,14 @@ def apply_brightness(matrix: np.ndarray, gains: np.ndarray) -> np.ndarray:
     """
     brighter_matrix = matrix * gains[np.newaxis, :]
     return np.clip(brighter_matrix, 0, 1)
+
+
+def lighting_gains(number_of_frames: int, ramp_amplitude: float, step_frames: list[int], step_gain: float) -> dict:
+    """Gains of every brightness change: one slow ramp, and one sudden step per step frame
+
+    Output: {"ramp": gains, "step at 100": gains, ...}, each an array of T gains
+    """
+    gains = {"ramp": brightness_ramp(number_of_frames, ramp_amplitude)}
+    for step_frame in step_frames:
+        gains[f"step at {step_frame}"] = brightness_step(number_of_frames, step_frame, step_gain)
+    return gains
