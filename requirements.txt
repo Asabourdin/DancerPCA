@@ -5,3 +5,4 @@ opencv-python>=4.9
 yt-dlp>=2025.1.1
 cvxpy>=1.5
 ipykernel>=6.29
+-e .
