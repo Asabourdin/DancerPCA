@@ -6,6 +6,8 @@ Our goal is to say yes. To do so, wet try to decompose a dance practice video in
 
 The video we use is the CORTIS "GO" dance practice: https://www.youtube.com/watch?v=gSm-eTRl9JE
 
+An important disclaimer about this project is that our goal is only to compute the similarity between a reference and a learner, not to teach anyone how to dance. Dance is  about creativity, accents, expressions and about how each performer plays with the music, the rythms and the moves. Two dancers can have different interpretations of the same choreography without one being “more correct” than the other. This project is used as a help to review how close one is to the reference, not how well they are performing the choreography.
+
 ## Install
 
 You need Python 3.11 or later. From the project folder, create a virtual environment and install the packages:
