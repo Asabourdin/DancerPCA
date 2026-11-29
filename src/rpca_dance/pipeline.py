@@ -1,6 +1,7 @@
-"""Load or compute everything the notebook shows, from the video links of config.py
+"""Compute or read everything the notebook shows, from the videos of config.py
 
-Used by main.py (which writes notebook_data/) and by the notebook (RECOMPUTE = True computes, False reads notebook_data/)
+main.py calls write_notebook_data, which computes everything and writes notebook_data/
+The notebook calls the *_data functions: with recompute it computes, otherwise it reads notebook_data/
 Each Robust PCA run is saved in results/decompositions/ and loaded the next time instead of being run again
 Every function takes `settings`, the config module, so all the parameters come from config.py
 """
@@ -13,19 +14,17 @@ from types import ModuleType
 import numpy as np
 
 from rpca_dance.evaluation import (
-    baseline_masks, evaluate_methods, foreground_masks, keep_region, load_ground_truth, mean_f1,
+    apply_brightness, baseline_masks, foreground_masks, keep_region, lighting_gains, load_ground_truth, mean_f1,
 )
-from rpca_dance.lighting import apply_brightness, lighting_gains
 from rpca_dance.plots import save_frame_image, save_gif, side_by_side, upscale_video
 from rpca_dance.rhythm import (
-    amplitude_envelope, audio_offset_frames, audio_peak_check, comparison_silhouettes, envelope_offset, find_offset,
-    iou_chance_level, overlapping_frames, passage_selection, rhythm_chance_level, rhythm_score,
-    selected_chance_level, selected_correlation, smoothed_motion_curve,
+    amplitude_envelope, find_offset, find_rhythm_offset, iou_chance_level, motion_curve, overlapping_frames,
+    paired_silhouettes, passage_selection, rhythm_chance_level, rhythm_score, selected_chance_level, selected_correlation,
 )
 from rpca_dance.rpca import choose_weights, rpca_fista
 from rpca_dance.simulation import load_results, run_simulation_grid, save_results
 from rpca_dance.video import (
-    camera_drift, download_audio, frames_to_matrix, load_audio_window, matrix_to_frames, prepare_video, video_name,
+    camera_drift, download_audio, frames_to_matrix, load_audio_window, matrix_to_frames, prepare_video, video_id,
 )
 
 # Frames shown in the lambda figure (0-based): frames 45, 134, 267 and 356
@@ -46,139 +45,80 @@ PART_C_CURVES = [
 
 # ---------------------------------------------------------------- videos and Robust PCA runs
 
-def video_frames(source: str, start_seconds: float, duration_seconds: float, settings: ModuleType) -> np.ndarray:
-    """Frames of one video window at 160 x 90 (downloaded and extracted only if they are not on disk yet)"""
-    frames = prepare_video(source, settings.FRAMES_DIR / video_name(source), settings.RAW_VIDEO_DIR, start_seconds,
-                           duration_seconds, settings.FRAMES_PER_SECOND, settings.FRAME_WIDTH, settings.FRAME_HEIGHT)
-    print(f"Video {video_name(source)} ready: {frames.shape[0]} frames of {settings.FRAME_WIDTH} x {settings.FRAME_HEIGHT}")
-    return frames
+def run_name(url: str, start_seconds: float, duration_seconds: float) -> str:
+    """Name of the saved runs of one video window, for example gSm-eTRl9JE_24s_50s"""
+    return f"{video_id(url)}_{start_seconds:g}s_{duration_seconds:g}s"
 
 
 def reference_frames(settings: ModuleType) -> np.ndarray:
-    """Frames of the reference window"""
-    return video_frames(settings.REFERENCE_VIDEO_URL, settings.START_SECONDS, settings.DURATION_SECONDS, settings)
+    """Frames of the reference window at 160 x 90"""
+    return prepare_video(settings.REFERENCE_VIDEO_URL, settings.FRAMES_DIR / video_id(settings.REFERENCE_VIDEO_URL),
+                         settings.RAW_VIDEO_DIR, settings.START_SECONDS, settings.DURATION_SECONDS,
+                         settings.FRAMES_PER_SECOND, settings.FRAME_WIDTH, settings.FRAME_HEIGHT)
 
 
-def run_path(source: str, run_label: str, settings: ModuleType) -> Path:
-    """File of one saved Robust PCA run, for example results/decompositions/gSm-eTRl9JE_160x90_candes.npz"""
-    size = f"{settings.FRAME_WIDTH}x{settings.FRAME_HEIGHT}"
-    return settings.DECOMPOSITIONS_DIR / f"{video_name(source)}_{size}_{run_label}.npz"
+def reference_name(settings: ModuleType) -> str:
+    """Name of the saved runs of the reference window"""
+    return run_name(settings.REFERENCE_VIDEO_URL, settings.START_SECONDS, settings.DURATION_SECONDS)
 
 
-def load_decomposition(input_path: Path) -> dict:
-    """Load a run saved by run_with_weights. Numbers come back as plain floats and ints"""
-    saved = np.load(input_path)
-    result = {key: saved[key] for key in saved.files}
-    for key in ["low_rank_weight", "sparse_weight", "noise_level", "run_time"]:
-        result[key] = float(result[key])
-    result["iterations"] = int(result["iterations"])
-    result["rank"] = int(result["rank"])
-    return result
-
-
-def run_with_weights(
+def saved_run(
     matrix: np.ndarray, low_rank_weight: float, sparse_weight: float, noise_level: float,
-    output_path: Path, settings: ModuleType,
+    file_name: str, settings: ModuleType,
 ) -> dict:
-    """Run Robust PCA (FISTA) once with given lambdas and save L, S and the main numbers; load them if already saved
+    """Robust PCA (FISTA) with given lambdas: loaded from results/decompositions/<file_name>.npz if saved,
+    run and saved otherwise (L and S as float32, to halve the file size)
 
-    noise_level is only stored, to know later where the lambdas came from
-    L and S are saved as float32 to halve the file size
-    Output: a dictionary with "low_rank", "sparse", "low_rank_weight", "sparse_weight",
-    "noise_level", "run_time", "iterations", "rank", "objective"
+    Output: {"low_rank", "sparse", "low_rank_weight", "sparse_weight", "noise_level", "rank"}
     """
+    output_path = settings.DECOMPOSITIONS_DIR / f"{file_name}.npz"
     if output_path.exists():
-        print(f"Loading saved decomposition: {output_path.name}")
-        return load_decomposition(output_path)
+        print(f"Loading saved Robust PCA run: {output_path.name}")
+        saved = np.load(output_path)
+        return {key: saved[key] for key in ["low_rank", "sparse", "low_rank_weight", "sparse_weight", "noise_level", "rank"]}
     print(f"Running Robust PCA: lambda1 = {low_rank_weight:.4f}, lambda2 = {sparse_weight:.5f}")
     low_rank, sparse, history = rpca_fista(matrix, low_rank_weight, sparse_weight, settings.FISTA_TOLERANCE,
                                            settings.RPCA_MAX_ITERATIONS, verbose=True)
-    result = {
-        "low_rank": low_rank.astype(np.float32),
-        "sparse": sparse.astype(np.float32),
-        "low_rank_weight": low_rank_weight,
-        "sparse_weight": sparse_weight,
-        "noise_level": noise_level,
-        "run_time": history["run_time"],
-        "iterations": len(history["objective"]),
-        "rank": history["rank"][-1],
-        "objective": np.array(history["objective"]),
-    }
+    result = {"low_rank": low_rank.astype(np.float32), "sparse": sparse.astype(np.float32),
+              "low_rank_weight": low_rank_weight, "sparse_weight": sparse_weight, "noise_level": noise_level,
+              "rank": history["rank"][-1]}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(output_path, **result)
-    print(f"Done in {history['run_time']:.0f} s, {result['iterations']} iterations, rank of L = {result['rank']}")
     return result
 
 
-def video_run(frames: np.ndarray, source: str, rule: str, settings: ModuleType) -> tuple[dict, np.ndarray]:
-    """Robust PCA on a video with one lambda rule: loaded if saved, run and saved otherwise
-
-    Output: the run result and the dancer masks |S| > threshold
-    """
-    output_path = run_path(source, rule, settings)
-    if output_path.exists():
-        print(f"Loading saved decomposition: {output_path.name}")
-        result = load_decomposition(output_path)
-    else:
-        matrix = frames_to_matrix(frames)
-        low_rank_weight, sparse_weight, noise_level = choose_weights(matrix, rule)
-        result = run_with_weights(matrix, low_rank_weight, sparse_weight, noise_level, output_path, settings)
+def video_run(frames: np.ndarray, name: str, rule: str, settings: ModuleType) -> tuple[dict, np.ndarray]:
+    """Robust PCA on a video with one lambda rule (see saved_run), and its dancer masks |S| > threshold"""
+    matrix = frames_to_matrix(frames)
+    low_rank_weight, sparse_weight, noise_level = choose_weights(matrix, rule)
+    result = saved_run(matrix, low_rank_weight, sparse_weight, noise_level, f"{name}_{rule}", settings)
     masks = foreground_masks(result["sparse"], settings.FRAME_HEIGHT, settings.FRAME_WIDTH, settings.MASK_THRESHOLD)
-    print(f"Robust PCA, {rule} rule: lambda1 {result['low_rank_weight']:.4f}, lambda2 {result['sparse_weight']:.5f}, "
-          f"rank of L {result['rank']}, dancer share {masks.mean():.4f}")
+    print(f"Robust PCA, {rule} rule: rank of L {int(result['rank'])}, dancer share {masks.mean():.4f}")
     return result, masks
 
 
 def learner_masks(settings: ModuleType) -> np.ndarray:
     """Masks of the learner video (main lambda rule), set to False outside its region of interest"""
     learner = settings.LEARNER_VIDEO
-    frames = video_frames(learner["url"], learner["start_seconds"], learner["duration_seconds"], settings)
-    _, masks = video_run(frames, learner["url"], settings.MAIN_LAMBDA_RULE, settings)
+    frames = prepare_video(learner["url"], settings.FRAMES_DIR / video_id(learner["url"]), settings.RAW_VIDEO_DIR,
+                           learner["start_seconds"], learner["duration_seconds"], settings.FRAMES_PER_SECOND,
+                           settings.FRAME_WIDTH, settings.FRAME_HEIGHT)
+    name = run_name(learner["url"], learner["start_seconds"], learner["duration_seconds"])
+    _, masks = video_run(frames, name, settings.MAIN_LAMBDA_RULE, settings)
     return keep_region(masks, learner["region_of_interest"])
-
-
-def sample_frame_image(settings: ModuleType) -> Path:
-    """The first frame of the reference window, 4 times larger, as a PNG: used if saved, created otherwise"""
-    image_path = settings.RESULTS_DIR / "sample_frame.png"
-    if not image_path.exists():
-        save_frame_image(reference_frames(settings)[0], image_path, upscale_factor=4)
-    return image_path
-
-
-def simulation_grid(settings: ModuleType) -> dict:
-    """Load the saved simulation grid (results/simulation_results.npz), or run it and save it (about 5 minutes)"""
-    grid_path = settings.RESULTS_DIR / "simulation_results.npz"
-    if grid_path.exists():
-        print(f"Loading saved simulation grid: {grid_path.name}")
-        return load_results(grid_path)
-    results = run_simulation_grid(settings.SIMULATION_SIZE, settings.SIMULATION_RANK_RATIOS, settings.SIMULATION_SPARSITIES,
-                                  settings.SIMULATION_TRIALS, settings.SIMULATION_LOW_RANK_WEIGHT,
-                                  settings.FISTA_TOLERANCE, settings.RPCA_MAX_ITERATIONS, settings.RANDOM_SEED)
-    save_results(results, grid_path)
-    return results
 
 
 # ---------------------------------------------------------------- part B: lambda rules, F1, lighting test
 
-def runs_by_rule(frames: np.ndarray, settings: ModuleType) -> tuple[dict, dict]:
-    """One Robust PCA run per lambda rule on the reference video: {rule: run result} and {rule: masks}"""
-    results = {}
-    masks = {}
-    for rule in settings.LAMBDA_RULES:
-        results[rule], masks[rule] = video_run(frames, settings.REFERENCE_VIDEO_URL, rule, settings)
-    return results, masks
-
-
 def lit_run_masks(lit_matrix: np.ndarray, change_name: str, main_result: dict, settings: ModuleType) -> dict:
-    """Masks of the three methods on a matrix with a light change
+    """Masks of the three methods on the reference matrix with a light change: {method name: masks}
 
     Robust PCA keeps the lambdas of the original video (main_result): the dancers and the noise do not change,
-    only the lighting does. Its run is loaded if saved, run and saved otherwise
-    Output: {method name: masks}
+    only the lighting does
     """
-    output_path = run_path(settings.REFERENCE_VIDEO_URL, f"lighting_{change_name.replace(' ', '_')}", settings)
-    result = run_with_weights(lit_matrix, main_result["low_rank_weight"], main_result["sparse_weight"],
-                              main_result["noise_level"], output_path, settings)
+    file_name = f"{reference_name(settings)}_lighting_{change_name.replace(' ', '_')}"
+    result = saved_run(lit_matrix, main_result["low_rank_weight"], main_result["sparse_weight"],
+                       main_result["noise_level"], file_name, settings)
     height, width = settings.FRAME_HEIGHT, settings.FRAME_WIDTH
     masks = {"Robust PCA": foreground_masks(result["sparse"], height, width, settings.MASK_THRESHOLD)}
     masks.update(baseline_masks(lit_matrix, height, width, settings.MASK_THRESHOLD, settings.CLASSIC_PCA_RANK))
@@ -186,19 +126,22 @@ def lit_run_masks(lit_matrix: np.ndarray, change_name: str, main_result: dict, s
 
 
 def lighting_f1(frames: np.ndarray, main_masks: np.ndarray, main_result: dict, settings: ModuleType) -> dict:
-    """Mean F1 of the three methods on the original video and under each light change: {condition: {method: mean F1}}"""
+    """Mean F1 of the three methods on the original video and under each light change: {condition: {method: mean F1}}
+
+    The hand-made masks only exist for the default reference video
+    """
     height, width = settings.FRAME_HEIGHT, settings.FRAME_WIDTH
     matrix = frames_to_matrix(frames)
     truth = load_ground_truth(settings.GROUND_TRUTH_DIR, height, width)
     original = {"Robust PCA": main_masks}
     original.update(baseline_masks(matrix, height, width, settings.MASK_THRESHOLD, settings.CLASSIC_PCA_RANK))
-    scores = {"original": mean_f1(evaluate_methods(original, truth))}
+    scores = {"original": mean_f1(original, truth)}
     gains = lighting_gains(matrix.shape[1], settings.LIGHTING_RAMP_AMPLITUDE, settings.LIGHTING_STEP_FRAMES,
                            settings.LIGHTING_STEP_GAIN)
     for change_name, change_gains in gains.items():
         print(f"Lighting test: {change_name}")
         masks = lit_run_masks(apply_brightness(matrix, change_gains), change_name, main_result, settings)
-        scores[change_name] = mean_f1(evaluate_methods(masks, truth))
+        scores[change_name] = mean_f1(masks, truth)
     return scores
 
 
@@ -212,61 +155,50 @@ def compute_part_b(settings: ModuleType) -> dict:
     """Part B from the video: camera drift, one run per lambda rule, the masks of the shown frames, mean F1 with and
     without the light changes
 
-    Output: {"largest_drift", "runs" and "shown_masks" (keyed by rule), "shown_frame_numbers", "shown_frames", "lighting_f1"}
+    Output: {"largest_drift", "runs" (by rule), "lighting_f1", "shown_frame_numbers", "shown_frames", "shown_masks" (by rule)}
     """
     frames = reference_frames(settings)
     drift = camera_drift(frames, settings.DRIFT_BLOCK_FRAMES)
-    results, masks = runs_by_rule(frames, settings)
+    results = {}
+    masks = {}
+    for rule in settings.LAMBDA_RULES:
+        results[rule], masks[rule] = video_run(frames, reference_name(settings), rule, settings)
     main_rule = settings.MAIN_LAMBDA_RULE
     return {
         "largest_drift": float(np.hypot(drift[:, 0], drift[:, 1]).max()),
         "runs": {rule: run_numbers(results[rule]) for rule in results},
+        "lighting_f1": lighting_f1(frames, masks[main_rule], results[main_rule], settings),
         "shown_frame_numbers": [index + 1 for index in SHOWN_FRAMES],
         "shown_frames": frames[SHOWN_FRAMES],
         "shown_masks": {rule: masks[rule][SHOWN_FRAMES] for rule in masks},
-        "lighting_f1": lighting_f1(frames, masks[main_rule], results[main_rule], settings),
     }
 
 
 # ---------------------------------------------------------------- part C: music offset, pixel score, rhythm score
 
-def window_envelope(source: str, start_seconds: float, duration_seconds: float, settings: ModuleType) -> np.ndarray:
-    """How loud the sound of one video window is over time (the sound is downloaded only if it is not on disk yet)"""
-    audio_path = download_audio(source, settings.RAW_VIDEO_DIR)
+def window_envelope(url: str, start_seconds: float, duration_seconds: float, settings: ModuleType) -> np.ndarray:
+    """How loud the sound of one video window is over time (the sound is downloaded if it is not on disk yet)"""
+    audio_path = download_audio(url, settings.RAW_VIDEO_DIR)
     samples = load_audio_window(audio_path, start_seconds, duration_seconds, settings.AUDIO_SAMPLE_RATE)
     return amplitude_envelope(samples, settings.AUDIO_SAMPLE_RATE, settings.AUDIO_ENVELOPE_RATE)
 
 
-def music_offset(video: dict, settings: ModuleType) -> dict:
-    """Offset between the reference window and another video window, from the music, with its reliability check
+def music_offset(settings: ModuleType) -> dict:
+    """Offset between the reference window and the learner window, from the music: the shift of the learner's
+    loudness curve that best matches the reference one, within +-2 s
 
-    video: {"url", "start_seconds", "duration_seconds", ...}, for example settings.LEARNER_VIDEO
-    Output: the result of audio_peak_check, plus "seconds" and "frames" (the offset in video frames)
+    Output: {"seconds", "frames"} (the offset in video frames, rounded)
     """
+    learner = settings.LEARNER_VIDEO
     reference_envelope = window_envelope(settings.REFERENCE_VIDEO_URL, settings.START_SECONDS, settings.DURATION_SECONDS,
                                          settings)
-    video_envelope = window_envelope(video["url"], video["start_seconds"], video["duration_seconds"], settings)
-    _, lags, correlations = envelope_offset(reference_envelope, video_envelope, settings.AUDIO_MAX_LAG_VALUES,
-                                            settings.AUDIO_MIN_OVERLAP_VALUES)
-    check = audio_peak_check(lags, correlations, settings.AUDIO_PEAK_DISTANCE_VALUES, settings.AUDIO_EDGE_MARGIN_VALUES,
-                             settings.AUDIO_MIN_PEAK_RATIO)
-    check["seconds"] = check["lag"] / settings.AUDIO_ENVELOPE_RATE
-    check["frames"] = audio_offset_frames(check["lag"], settings.AUDIO_ENVELOPE_RATE, settings.FRAMES_PER_SECOND)
-    print(f"Music offset of {video_name(video['url'])}: {check['seconds']:+.2f} s ({check['frames']:+d} frames), "
-          f"ratio to the next peak {check['ratio']:.2f}, at the edge of the search: {check['at edge']}, "
-          f"reliable: {check['reliable']}")
-    return check
-
-
-def silhouettes(
-    reference_masks: np.ndarray, learner_masks: np.ndarray, start_offset: int, max_shift: int, settings: ModuleType
-) -> tuple[np.ndarray, np.ndarray]:
-    """Both videos cropped to their dancer box and resized to the same square (see comparison_silhouettes)"""
-    reference_silhouettes, learner_silhouettes, _, _ = comparison_silhouettes(
-        reference_masks, learner_masks, start_offset, max_shift, settings.SILHOUETTE_OUTLIER_SHARE,
-        settings.SILHOUETTE_WIDTH, settings.SILHOUETTE_HEIGHT,
-    )
-    return reference_silhouettes, learner_silhouettes
+    learner_envelope = window_envelope(learner["url"], learner["start_seconds"], learner["duration_seconds"], settings)
+    lag, _, _ = find_rhythm_offset(reference_envelope, learner_envelope, 0, settings.AUDIO_MAX_LAG_VALUES,
+                                   settings.AUDIO_MIN_OVERLAP_VALUES)
+    seconds = lag / settings.AUDIO_ENVELOPE_RATE
+    frames = int(round(lag * settings.FRAMES_PER_SECOND / settings.AUDIO_ENVELOPE_RATE))
+    print(f"Offset from the music: {seconds:+.2f} s ({frames:+d} frames)")
+    return {"seconds": seconds, "frames": frames}
 
 
 def search_scores(reference_masks: np.ndarray, learner_masks: np.ndarray, settings: ModuleType) -> dict:
@@ -275,13 +207,16 @@ def search_scores(reference_masks: np.ndarray, learner_masks: np.ndarray, settin
     Output: {"pixel": {"score", "chance level"}, "search": {"offset", "offsets_tried", "correlation_by_offset"}}
     """
     start, shift, overlap = settings.LEARNER_START_OFFSET_FRAMES, settings.MAX_OFFSET_FRAMES, settings.MIN_OVERLAP_FRAMES
-    reference_silhouettes, learner_silhouettes = silhouettes(reference_masks, learner_masks, start, shift, settings)
+    reference_silhouettes, learner_silhouettes = paired_silhouettes(
+        reference_masks, learner_masks, start, shift, settings.SILHOUETTE_OUTLIER_SHARE,
+        settings.SILHOUETTE_WIDTH, settings.SILHOUETTE_HEIGHT,
+    )
     # The pixel score is the best mean IoU over the offsets
     _, _, mean_by_offset = find_offset(reference_silhouettes, learner_silhouettes, start, shift, overlap)
-    chance, _ = iou_chance_level(reference_silhouettes, learner_silhouettes, start, shift, overlap,
-                                 settings.PIXEL_CHANCE_REPEATS, settings.RANDOM_SEED, settings.CHANCE_PERCENTILE)
-    reference_curve = smoothed_motion_curve(reference_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
-    learner_curve = smoothed_motion_curve(learner_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
+    chance = iou_chance_level(reference_silhouettes, learner_silhouettes, start, shift, overlap,
+                              settings.PIXEL_CHANCE_REPEATS, settings.RANDOM_SEED, settings.CHANCE_PERCENTILE)
+    reference_curve = motion_curve(reference_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
+    learner_curve = motion_curve(learner_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
     rhythm = rhythm_score(reference_curve, learner_curve, start, shift, overlap, settings.RHYTHM_LOCAL_WINDOW_FRAMES,
                           settings.NUMBER_OF_DROPS)
     return {
@@ -298,20 +233,23 @@ def known_offset_scores(reference_masks: np.ndarray, learner_masks: np.ndarray, 
     Output: {"rhythm": rhythm_score result plus "chance level", "unison": {"score", "chance level"},
     "reference_silhouettes", "learner_silhouettes"}
     """
-    reference_silhouettes, learner_silhouettes = silhouettes(reference_masks, learner_masks, offset, 0, settings)
-    reference_curve = smoothed_motion_curve(reference_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
-    learner_curve = smoothed_motion_curve(learner_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
+    reference_silhouettes, learner_silhouettes = paired_silhouettes(
+        reference_masks, learner_masks, offset, 0, settings.SILHOUETTE_OUTLIER_SHARE,
+        settings.SILHOUETTE_WIDTH, settings.SILHOUETTE_HEIGHT,
+    )
+    reference_curve = motion_curve(reference_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
+    learner_curve = motion_curve(learner_silhouettes, settings.RHYTHM_SMOOTHING_FRAMES)
     min_shift, percentile = settings.RHYTHM_MIN_CIRCULAR_SHIFT_FRAMES, settings.CHANCE_PERCENTILE
     rhythm = rhythm_score(reference_curve, learner_curve, offset, 0, settings.MIN_OVERLAP_FRAMES,
                           settings.RHYTHM_LOCAL_WINDOW_FRAMES, settings.NUMBER_OF_DROPS)
-    rhythm["chance level"], _ = rhythm_chance_level(reference_curve, learner_curve, offset, 0, settings.MIN_OVERLAP_FRAMES,
-                                                    min_shift, percentile)
+    rhythm["chance level"] = rhythm_chance_level(reference_curve, learner_curve, offset, 0, settings.MIN_OVERLAP_FRAMES,
+                                                 min_shift, percentile)
     unison = passage_selection(len(reference_curve) + 1, settings.UNISON_PASSAGES_SECONDS, settings.START_SECONDS,
                                settings.FRAMES_PER_SECOND)
-    unison_chance, _ = selected_chance_level(reference_curve, learner_curve, offset, unison, min_shift, percentile)
     return {
         "rhythm": rhythm,
-        "unison": {"score": selected_correlation(reference_curve, learner_curve, offset, unison), "chance level": unison_chance},
+        "unison": {"score": selected_correlation(reference_curve, learner_curve, offset, unison),
+                   "chance level": selected_chance_level(reference_curve, learner_curve, offset, unison, min_shift, percentile)},
         "reference_silhouettes": reference_silhouettes,
         "learner_silhouettes": learner_silhouettes,
     }
@@ -322,14 +260,13 @@ def compute_part_c(settings: ModuleType) -> dict:
 
     Output: {"offset", "pixel", "search" (rhythm score by offset), "rhythm" (at the music offset), "unison"}
     """
-    _, reference_masks = video_run(reference_frames(settings), settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE,
-                                   settings)
+    _, reference_masks = video_run(reference_frames(settings), reference_name(settings), settings.MAIN_LAMBDA_RULE, settings)
     masks = learner_masks(settings)
-    offset = music_offset(settings.LEARNER_VIDEO, settings)
+    offset = music_offset(settings)
     known = known_offset_scores(reference_masks, masks, offset["frames"], settings)
     searched = search_scores(reference_masks, masks, settings)
     return {
-        "offset": {"seconds": offset["seconds"], "frames": offset["frames"]},
+        "offset": offset,
         "pixel": searched["pixel"],
         "search": searched["search"],
         "rhythm": {key: known["rhythm"][key] for key in RHYTHM_KEYS},
@@ -343,7 +280,7 @@ def decomposition_video(settings: ModuleType) -> np.ndarray:
     """A few seconds of the reference video, its background L and its dancers |S|, side by side"""
     height, width = settings.FRAME_HEIGHT, settings.FRAME_WIDTH
     frames = reference_frames(settings)
-    result, _ = video_run(frames, settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE, settings)
+    result, _ = video_run(frames, reference_name(settings), settings.MAIN_LAMBDA_RULE, settings)
     shown = slice(settings.DECOMPOSITION_GIF_START_FRAME, settings.DECOMPOSITION_GIF_START_FRAME + settings.GIF_FRAMES)
     background = matrix_to_frames(result["low_rank"], height, width)[shown]
     dancers = np.abs(matrix_to_frames(result["sparse"], height, width)[shown]) * settings.GIF_DANCER_GAIN
@@ -353,7 +290,7 @@ def decomposition_video(settings: ModuleType) -> np.ndarray:
 def lighting_video(settings: ModuleType) -> np.ndarray:
     """Around the sudden drop of light at frame 100: the video with the drop, the median's masks and Robust PCA's masks"""
     frames = reference_frames(settings)
-    main_result, _ = video_run(frames, settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE, settings)
+    main_result, _ = video_run(frames, reference_name(settings), settings.MAIN_LAMBDA_RULE, settings)
     matrix = frames_to_matrix(frames)
     change_name = f"step at {settings.LIGHTING_STEP_FRAMES[0]}"
     gains = lighting_gains(matrix.shape[1], settings.LIGHTING_RAMP_AMPLITUDE, settings.LIGHTING_STEP_FRAMES,
@@ -367,9 +304,8 @@ def lighting_video(settings: ModuleType) -> np.ndarray:
 
 def learner_video(settings: ModuleType) -> np.ndarray:
     """A few seconds of the reference and learner silhouettes, paired at the offset from the music"""
-    _, reference_masks = video_run(reference_frames(settings), settings.REFERENCE_VIDEO_URL, settings.MAIN_LAMBDA_RULE,
-                                   settings)
-    offset = music_offset(settings.LEARNER_VIDEO, settings)["frames"]
+    _, reference_masks = video_run(reference_frames(settings), reference_name(settings), settings.MAIN_LAMBDA_RULE, settings)
+    offset = music_offset(settings)["frames"]
     scores = known_offset_scores(reference_masks, learner_masks(settings), offset, settings)
     reference_pairs, learner_pairs, reference_numbers = overlapping_frames(
         scores["reference_silhouettes"], scores["learner_silhouettes"], offset,
@@ -384,7 +320,7 @@ def learner_video(settings: ModuleType) -> np.ndarray:
 GIF_BUILDERS = {"decomposition.gif": decomposition_video, "lighting.gif": lighting_video, "learner.gif": learner_video}
 
 
-# ---------------------------------------------------------------- notebook_data/: write, read, and the notebook's loaders
+# ---------------------------------------------------------------- notebook_data/ and the notebook's loaders
 
 def to_plain_python(value):
     """Turn a numpy array or number into a list or a Python number, so json can write it"""
@@ -395,15 +331,7 @@ def to_plain_python(value):
 
 def write_json(data: dict, output_path: Path) -> None:
     """Save a dictionary of numbers, lists and numpy values as a JSON file"""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(data, indent=1, default=to_plain_python))
-
-
-def read_json(input_path: Path) -> dict:
-    """Read a JSON file of notebook_data/, with a clear message if it is missing"""
-    if not input_path.exists():
-        raise FileNotFoundError(f"Missing {input_path}: run python main.py, or set RECOMPUTE = True in the notebook.")
-    return json.loads(input_path.read_text())
 
 
 def save_part_b(part_b: dict, data_dir: Path) -> None:
@@ -419,7 +347,7 @@ def save_part_b(part_b: dict, data_dir: Path) -> None:
 
 def read_part_b(data_dir: Path) -> dict:
     """Part B from notebook_data/, in the same form as compute_part_b"""
-    part_b = read_json(data_dir / "part_b.json")
+    part_b = json.loads((data_dir / "part_b.json").read_text())
     images = np.load(data_dir / "part_b_frames.npz")
     part_b["shown_frames"] = images["shown_frames"]
     part_b["shown_masks"] = {}
@@ -430,7 +358,7 @@ def read_part_b(data_dir: Path) -> dict:
 
 def read_part_c(data_dir: Path) -> dict:
     """Part C from notebook_data/, in the same form as compute_part_c"""
-    part_c = read_json(data_dir / "part_c.json")
+    part_c = json.loads((data_dir / "part_c.json").read_text())
     for group, key in PART_C_CURVES:
         part_c[group][key] = np.array(part_c[group][key])
     return part_c
@@ -439,15 +367,27 @@ def read_part_c(data_dir: Path) -> dict:
 def sample_frame(settings: ModuleType, recompute: bool) -> Path:
     """Path of the first frame of the reference window, 4 times larger"""
     if recompute:
-        return sample_frame_image(settings)
+        image_path = settings.RESULTS_DIR / "notebook" / "sample_frame.png"
+        save_frame_image(reference_frames(settings)[0], image_path, upscale_factor=4)
+        return image_path
     return settings.NOTEBOOK_DATA_DIR / "sample_frame.png"
 
 
 def simulation_data(settings: ModuleType, recompute: bool) -> dict:
-    """Results of the simulation grid (phase transition diagram)"""
-    if recompute:
-        return simulation_grid(settings)
-    return load_results(settings.NOTEBOOK_DATA_DIR / "simulation_results.npz")
+    """Results of the simulation grid (phase transition diagram)
+
+    With recompute, the grid is loaded from results/simulation_results.npz if saved, run and saved otherwise (about 5 minutes)
+    """
+    if not recompute:
+        return load_results(settings.NOTEBOOK_DATA_DIR / "simulation_results.npz")
+    grid_path = settings.RESULTS_DIR / "simulation_results.npz"
+    if grid_path.exists():
+        return load_results(grid_path)
+    results = run_simulation_grid(settings.SIMULATION_SIZE, settings.SIMULATION_RANK_RATIOS, settings.SIMULATION_SPARSITIES,
+                                  settings.SIMULATION_TRIALS, settings.SIMULATION_LOW_RANK_WEIGHT,
+                                  settings.FISTA_TOLERANCE, settings.RPCA_MAX_ITERATIONS, settings.RANDOM_SEED)
+    save_results(results, grid_path)
+    return results
 
 
 def part_b_data(settings: ModuleType, recompute: bool) -> dict:
@@ -479,35 +419,17 @@ def score_at_offset(search: dict, offset: int) -> float:
     return float(search["correlation_by_offset"][position])
 
 
-# ---------------------------------------------------------------- main.py
-
-def print_summary(part_b: dict, part_c: dict) -> None:
-    """The main numbers of the notebook, printed at the end of main.py"""
-    for condition, scores in part_b["lighting_f1"].items():
-        print(f"Mean F1, {condition}: Robust PCA {scores['Robust PCA']:.3f}, classic PCA {scores['classic PCA']:.3f}, "
-              f"temporal median {scores['temporal median']:.3f}")
-    print(f"Pixel score {part_c['pixel']['score']:.3f}, chance level {part_c['pixel']['chance level']:.3f}")
-    print(f"Rhythm score at the music offset {part_c['rhythm']['score']:.3f}, "
-          f"chance level {part_c['rhythm']['chance level']:.3f}")
-    print(f"Unison passages {part_c['unison']['score']:.3f}, chance level {part_c['unison']['chance level']:.3f}")
-
-
 def write_notebook_data(settings: ModuleType) -> None:
-    """Compute everything the notebook shows (runs loaded from results/ if saved) and write it to notebook_data/"""
+    """Compute everything the notebook shows (Robust PCA runs loaded from results/ if saved) and write notebook_data/"""
     data_dir = settings.NOTEBOOK_DATA_DIR
     data_dir.mkdir(parents=True, exist_ok=True)
-    print("\n=== Part A: sample frame and simulation grid ===")
-    shutil.copy(sample_frame_image(settings), data_dir / "sample_frame.png")
-    save_results(simulation_grid(settings), data_dir / "simulation_results.npz")
-    print("\n=== Part B: the reference video ===")
-    part_b = compute_part_b(settings)
-    save_part_b(part_b, data_dir)
-    print("\n=== Part C: the learner video ===")
-    part_c = compute_part_c(settings)
-    write_json(part_c, data_dir / "part_c.json")
-    print("\n=== GIFs ===")
-    for name, build_video in GIF_BUILDERS.items():
-        save_gif(build_video(settings), settings.FRAMES_PER_SECOND, data_dir / name)
-    print("\n=== Summary ===")
-    print_summary(part_b, part_c)
-    print(f"Notebook data written to {data_dir}")
+    print("Part A: sample frame and simulation grid")
+    shutil.copy(sample_frame(settings, True), data_dir / "sample_frame.png")
+    save_results(simulation_data(settings, True), data_dir / "simulation_results.npz")
+    print("Part B: the reference video")
+    save_part_b(part_b_data(settings, True), data_dir)
+    print("Part C: the learner video")
+    write_json(part_c_data(settings, True), data_dir / "part_c.json")
+    print("The three GIFs")
+    for name in GIF_BUILDERS:
+        shutil.copy(gif_path(name, settings, True), data_dir / name)

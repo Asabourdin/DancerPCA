@@ -1,7 +1,6 @@
 """Synthetic examples: the toy video, random low-rank + sparse matrices, the success grid, and the CVXPY check"""
 
 import itertools
-import time
 from pathlib import Path
 
 import cvxpy as cp
@@ -71,8 +70,7 @@ def run_one_trial(
     """Build one random problem, solve it with Robust PCA (FISTA) and with classic PCA
 
     lambda2 = lambda1 / sqrt(size)
-    Output: a dictionary with the Frobenius errors ||L_hat - L0||_F of both methods,
-    the rank found by Robust PCA, its number of iterations and its run time
+    Output: a dictionary with the Frobenius errors ||L_hat - L0||_F of both methods and the rank found by Robust PCA
     """
     low_rank, sparse = make_low_rank_plus_sparse(size, rank, sparsity, random_generator)
     matrix = low_rank + sparse
@@ -83,8 +81,6 @@ def run_one_trial(
         "rpca_error": float(np.linalg.norm(rpca_low_rank - low_rank)),
         "rpca_rank": history["rank"][-1],
         "pca_error": float(np.linalg.norm(pca_low_rank - low_rank)),
-        "iterations": len(history["objective"]),
-        "run_time": history["run_time"],
     }
 
 
@@ -96,13 +92,12 @@ def run_simulation_grid(
 
     The true rank is round(rank_ratio * size)
     Output: a dictionary of arrays of shape (number of ranks, number of sparsities, number of trials)
-    for "rpca_error", "rpca_rank", "pca_error", "iterations", "run_time",
-    plus the grid itself ("true_ranks", "rank_ratios", "sparsities")
+    for "rpca_error", "rpca_rank", "pca_error", plus the grid itself ("true_ranks", "rank_ratios", "sparsities")
     """
     random_generator = np.random.default_rng(seed)
     true_ranks = np.round(np.array(rank_ratios) * size).astype(int)
     shape = (len(rank_ratios), len(sparsities), number_of_trials)
-    results = {key: np.zeros(shape) for key in ["rpca_error", "rpca_rank", "pca_error", "iterations", "run_time"]}
+    results = {key: np.zeros(shape) for key in ["rpca_error", "rpca_rank", "pca_error"]}
     # All the (rank index, sparsity index, trial) triples, so that a single loop is enough
     all_cells = list(itertools.product(range(len(rank_ratios)), range(len(sparsities)), range(number_of_trials)))
     for rank_index, sparsity_index, trial in all_cells:
@@ -153,55 +148,26 @@ def load_results(input_path: Path) -> dict:
     return {key: saved[key] for key in saved.files}
 
 
-def solve_with_cvxpy(
-    matrix: np.ndarray, low_rank_weight: float, sparse_weight: float
-) -> tuple[np.ndarray, np.ndarray, float, float, str]:
-    """Solve min 1/2 ||M - L - S||_F^2 + lambda1 ||L||_* + lambda2 ||S||_1 with CVXPY
+def compare_with_cvxpy(
+    size: int, rank: int, sparsity: float, seed: int, tolerance: float, max_iterations: int
+) -> dict:
+    """Solve the same random problem with our FISTA solver and with CVXPY, which writes the nuclear norm as an SDP
 
+    Problem: min 1/2 ||M - L - S||_F^2 + lambda1 ||L||_* + lambda2 ||S||_1 with M = L0 + S0 random,
+    lambda1 = 0.1 and lambda2 = lambda1 / sqrt(size)
     cp.normNuc is the nuclear norm, cp.norm1 the sum of the absolute values of all entries
-    Output: L, S, the optimal objective value, the run time in seconds, the solver name
+    Output: {"our_objective", "cvxpy_objective", "solver"} (the solver CVXPY picked)
     """
+    low_rank, sparse = make_low_rank_plus_sparse(size, rank, sparsity, np.random.default_rng(seed))
+    matrix = low_rank + sparse
+    low_rank_weight = 0.1
+    sparse_weight = low_rank_weight / np.sqrt(size)
+    _, _, history = rpca_fista(matrix, low_rank_weight, sparse_weight, tolerance, max_iterations)
     low_rank_variable = cp.Variable(matrix.shape)
     sparse_variable = cp.Variable(matrix.shape)
     fit_term = 0.5 * cp.sum_squares(matrix - low_rank_variable - sparse_variable)
     penalty = low_rank_weight * cp.normNuc(low_rank_variable) + sparse_weight * cp.norm1(sparse_variable)
     problem = cp.Problem(cp.Minimize(fit_term + penalty))
-    start_time = time.perf_counter()
     problem.solve()
-    run_time = time.perf_counter() - start_time
-    solver_name = problem.solver_stats.solver_name
-    return low_rank_variable.value, sparse_variable.value, float(problem.value), run_time, solver_name
-
-
-def make_check_problem(size: int, rank: int, sparsity: float, seed: int) -> tuple[np.ndarray, float, float]:
-    """Build a random M = L0 + S0 for the check, with lambda1 = 0.1 and lambda2 = lambda1 / sqrt(size)
-
-    Output: M, lambda1, lambda2
-    """
-    random_generator = np.random.default_rng(seed)
-    low_rank, sparse = make_low_rank_plus_sparse(size, rank, sparsity, random_generator)
-    low_rank_weight = 0.1
-    return low_rank + sparse, low_rank_weight, low_rank_weight / np.sqrt(size)
-
-
-def compare_with_cvxpy(
-    size: int, rank: int, sparsity: float, seed: int, tolerance: float, max_iterations: int
-) -> dict:
-    """Solve the same problem with our FISTA solver and with CVXPY, and compare the answers
-
-    Output: a dictionary with both objective values, the relative gap between them, the relative differences between the two L and the two S, both run times, the solver name
-    """
-    matrix, low_rank_weight, sparse_weight = make_check_problem(size, rank, sparsity, seed)
-    our_low_rank, our_sparse, history = rpca_fista(matrix, low_rank_weight, sparse_weight, tolerance, max_iterations)
-    cvx_low_rank, cvx_sparse, cvx_objective, cvx_time, solver_name = solve_with_cvxpy(matrix, low_rank_weight, sparse_weight)
-    our_objective = history["objective"][-1]
-    return {
-        "our_objective": our_objective,
-        "cvxpy_objective": cvx_objective,
-        "objective_gap": abs(our_objective - cvx_objective) / cvx_objective,
-        "low_rank_difference": np.linalg.norm(our_low_rank - cvx_low_rank) / np.linalg.norm(cvx_low_rank),
-        "sparse_difference": np.linalg.norm(our_sparse - cvx_sparse) / np.linalg.norm(cvx_sparse),
-        "our_time": history["run_time"],
-        "cvxpy_time": cvx_time,
-        "solver": solver_name,
-    }
+    return {"our_objective": history["objective"][-1], "cvxpy_objective": float(problem.value),
+            "solver": problem.solver_stats.solver_name}

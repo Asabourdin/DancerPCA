@@ -5,14 +5,13 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from IPython.display import Image as IPythonImage
+from IPython.display import display
 from PIL import Image
 
 
 def show_figure(image_path: Path) -> None:
     """Show a saved PNG or GIF inside the notebook (our plot functions save files and never open a window)"""
-    # Imported here, not at the top, so that main.py does not need IPython
-    from IPython.display import Image as IPythonImage
-    from IPython.display import display
     display(IPythonImage(filename=str(image_path)))
 
 
@@ -88,15 +87,12 @@ def plot_success_maps(
 
 def plot_mask_grid(
     mask_rows: list[np.ndarray], row_titles: list[str], frame_indices: list[int], output_path: Path,
-    frame_numbers: list[int] | None = None,
+    frame_numbers: list[int],
 ) -> None:
-    """Grid of masks: one row per method or setting, one column per chosen frame
+    """Grid of images: one row per method or setting, one column per chosen frame
 
-    mask_rows: a list of boolean arrays of shape (T, height, width); sizes may differ between rows
-    frame_numbers: the frame numbers written above the columns; by default frame_indices + 1
+    mask_rows: a list of arrays of shape (T, height, width); frame_numbers: the numbers written above the columns
     """
-    if frame_numbers is None:
-        frame_numbers = [index + 1 for index in frame_indices]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     number_of_rows = len(mask_rows)
     number_of_columns = len(frame_indices)

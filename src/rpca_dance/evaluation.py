@@ -1,4 +1,5 @@
-"""Masks from S, the two baselines (classic PCA and the temporal median), and the F1 score against the hand-made masks"""
+"""Masks from S, the two baselines (classic PCA and the temporal median), the F1 score against the hand-made masks,
+and the artificial light changes of the lighting test"""
 
 import itertools
 from pathlib import Path
@@ -89,7 +90,6 @@ def load_ground_truth(ground_truth_dir: Path, frame_height: int, frame_width: in
     """Load the hand-made masks frame_XXXX_mask.png (white dancers on black), at the given size
 
     Output: a dictionary {frame number: boolean mask of shape (frame_height, frame_width)}
-    It is empty if no mask exists yet
     """
     truth = {}
     for mask_path in sorted(ground_truth_dir.glob("frame_*_mask.png")):
@@ -115,12 +115,12 @@ def f1_score(predicted_mask: np.ndarray, true_mask: np.ndarray) -> float:
     return float(2 * true_positives / denominator)
 
 
-def evaluate_methods(method_masks: dict, truth: dict) -> dict:
-    """F1 score of every method on every annotated frame
+def mean_f1(method_masks: dict, truth: dict) -> dict:
+    """Mean F1 of every method over the annotated frames
 
     method_masks: {method name: boolean masks of shape (T, height, width)}, same size as the truth
     truth: {frame number: boolean mask}, from load_ground_truth
-    Output: {method name: array of F1 scores, one per annotated frame, in frame order}
+    Output: {method name: mean F1}
     """
     frame_numbers = sorted(truth)
     scores = {name: np.zeros(len(frame_numbers)) for name in method_masks}
@@ -128,12 +128,29 @@ def evaluate_methods(method_masks: dict, truth: dict) -> dict:
     for method_name, (position, frame_number) in pairs:
         predicted = method_masks[method_name][frame_number - 1]  # frame 1 is index 0
         scores[method_name][position] = f1_score(predicted, truth[frame_number])
-    return scores
+    return {name: float(values.mean()) for name, values in scores.items()}
 
 
-def mean_f1(scores: dict) -> dict:
-    """Mean F1 of each method, from the output of evaluate_methods: {method name: mean F1}"""
-    means = {}
-    for method_name, values in scores.items():
-        means[method_name] = float(values.mean())
-    return means
+def lighting_gains(number_of_frames: int, ramp_amplitude: float, step_frames: list[int], step_gain: float) -> dict:
+    """Gain of each frame for every artificial light change: one slow ramp, and one sudden drop per step frame
+
+    Ramp: from 1 - amplitude (first frame) to 1 + amplitude (last frame)
+    Drop, like a phone's auto-exposure: frames 1 to step_frame keep their brightness, the next ones get step_gain
+    Output: {"ramp": gains, "step at 100": gains, ...}, each an array of T gains
+    """
+    gains = {"ramp": np.linspace(1 - ramp_amplitude, 1 + ramp_amplitude, number_of_frames)}
+    for step_frame in step_frames:
+        step_gains = np.ones(number_of_frames)
+        step_gains[step_frame:] = step_gain
+        gains[f"step at {step_frame}"] = step_gains
+    return gains
+
+
+def apply_brightness(matrix: np.ndarray, gains: np.ndarray) -> np.ndarray:
+    """Multiply each column (frame) of M by its gain, then clip to [0, 1] like a camera would
+
+    A gain g_t on frame t turns the studio b into g_t * b: the background b g^T still has rank 1,
+    but it is no longer constant over time
+    """
+    brighter_matrix = matrix * gains[np.newaxis, :]
+    return np.clip(brighter_matrix, 0, 1)
